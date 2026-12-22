@@ -1,6 +1,5 @@
 {
   "name": "atc",
-  "version": "0.1.0",
   "description": "Tracks your subagents: what each one is doing, how far it is, and when two of them touch the same file.",
   "author": {
     "name": "Ven"
