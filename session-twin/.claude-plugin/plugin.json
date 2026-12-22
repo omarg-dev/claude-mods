@@ -6,5 +6,6 @@
   "description": "A dark theme with a living grid, and three small cards above the prompt that show what Claude is doing.",
   "types": "./types/index.d.ts",
   "license": "MIT",
-  "repository": "https://github.com/omarg-dev/claude-mods"
+  "repository": "https://github.com/omarg-dev/claude-mods",
+  "hooks": "./hooks/hooks.json"
 }
