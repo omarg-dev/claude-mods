@@ -6,7 +6,7 @@ Three mods for Claude Code in the desktop app, and a matching theme for normal c
 
 | | Mod | What it does |
 |---|---|---|
-| <img src="session-twin/.claude-plugin/icon.svg" width="40" alt=""> | **session-twin** | A near-black violet theme with a living grid, and three small cards above the prompt. They open by themselves when something happens. |
+| <img src="session-twin/.claude-plugin/icon.svg" width="40" alt=""> | **session-twin** | A near-black violet theme with a living grid, three small cards above the prompt that open by themselves when something happens, and meters for your usage limits. |
 | <img src="delve/.claude-plugin/icon.svg" width="40" alt=""> | **delve** | A pixel-art idle roguelike. Every tool Claude uses is a hit, and you spend the gold. |
 | <img src="atc/.claude-plugin/icon.svg" width="40" alt=""> | **atc** | Tracks your subagents: what each one is doing, how far it is, and when two of them touch the same file. |
 
@@ -34,7 +34,16 @@ Mods are code that runs on your computer with your permissions, so read one befo
 - `/twin` opens a panel with what Claude is doing, what it did, and which files it touched.
 - `/hud` shows or hides the cards. `/hud reset` puts them back to opening by themselves.
 - `/sound` sets the background sound: `0-100`, `mute`, `unmute`, or a style (`felt`, `rain`, `arcade`, `delve`). It starts at 30%, once you press the speaker in the title bar.
-- Two meters above the prompt show how much of your session and weekly limits is left: green, amber under half, red in the last fifth.
+
+### Usage meters
+
+![The usage meters with plenty left, getting low, and nearly out](docs/usage.png)
+
+Right above the prompt, you can see how much of your session and weekly limits is **left**, and when each one resets. They're green above 50%, amber from 21 to 50%, and red at 20% or less.
+
+- They need a Claude plan with usage limits. Without one, the row isn't there.
+- All your chats show the newest reading.
+- `/hud` hides them along with the cards.
 
 ## delve
 
