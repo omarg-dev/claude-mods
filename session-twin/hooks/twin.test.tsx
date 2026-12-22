@@ -3,7 +3,7 @@ import { expect, mock, test } from 'claude-code/testing'
 import type { SubStat, Subsystem, Twin } from '../types'
 import { SUBS } from './art'
 import { GROUND, icon, mini, steady } from './hud'
-import { usageLine } from './usage'
+import { meters, usageLine } from './usage'
 
 const PANE = {
   plugin: 'session-twin',
@@ -120,7 +120,7 @@ test('the HUD is three chips whose cards unfold on activity or hover, opens no t
   expect(await hiddenNow(band)).toBe(3)
   // The fill reaches over the band's padding. The app zeroes vertical margins
   // on the outermost box and on only children, so the row must be neither.
-  const row = await band.find({ type: 'Box', key: 'hud-row' })
+  const row = await band.find({ type: 'Box', key: 'hud-cover' })
   expect(row?.props?.marginTop).toBe(-2)
   expect(row?.props?.marginBottom).toBe(-1.4)
   const outer = (await band.findAll({ type: 'Box' }))[0]
@@ -335,7 +335,7 @@ test('nothing is redrawn while nothing changes, and a call is two writes', async
   await ui.unmount()
 })
 
-test('the line under the prompt shows the session and weekly limits', async ($, on) => {
+test('the session and weekly limits are meters above the prompt, with nothing under it', async ($, on) => {
   const T = Date.parse('2026-12-22T10:00:00Z')
   const clock = mock.clock(on, { now: T })
   mock.store(on)
@@ -344,7 +344,7 @@ test('the line under the prompt shows the session and weekly limits', async ($, 
   const H = 3_600_000
   let rateLimits = [
     { kind: 'five_hour', percentUsed: 23.4, resetsAt: at(2 * H + 10 * 60_000) },
-    { kind: 'seven_day', percentUsed: 41, resetsAt: at(76 * H) },
+    { kind: 'seven_day', percentUsed: 65, resetsAt: at(76 * H) },
   ]
   on('command.register', () => ({ value: { command: 'x' } }))
   on('theme.set', () => ({ value: { isDrawn: true, requestId: 'backdrop' } }))
@@ -356,25 +356,33 @@ test('the line under the prompt shows the session and weekly limits', async ($, 
   on('session.measure', (_, e) => ({ changed: e.changed }))
   on('session.start', (_, e) => ({ cwd: e.cwd }))
 
-  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
-  expect(lines).toEqual(['Session 23%, resets in 2h 10m · Week 41%'])
+  await $.session.start({ cwd: '/', surface: null, isInteractive: true })
+  const ui = await $.ui.mount({ ...BAND, surface: 'desktop' })
+  const row = async (id: string, from = ui) => (await from.find({ type: 'Box', key: `usage-${id}` }))?.text
+  expect(await row('session')).toMatch(/Session.*77% left.*resets in 2h 10m/s)
+  expect(await row('week')).toMatch(/Week.*35% left.*resets in 3d 4h/s)
+  expect(lines.filter(l => l !== undefined)).toEqual([])
 
-  // A new reading shows at once; the same one again draws nothing.
-  rateLimits = [{ ...rateLimits[0]!, percentUsed: 31 }, rateLimits[1]!]
-  const measured = { context: { window: 200_000 }, rateLimits, changed: ['rateLimits'] } as never
-  await $.session.measure(measured)
-  await $.session.measure(measured)
-  expect(lines).toHaveLength(2)
-  expect(lines[1]).toMatch(/^Session 31%/)
+  // A new reading shows at once, and the countdown goes on by itself.
+  rateLimits = [{ ...rateLimits[0]!, percentUsed: 91 }, rateLimits[1]!]
+  await $.session.measure({ context: { window: 200_000 }, rateLimits, changed: ['rateLimits'] } as never)
+  expect(await row('session')).toMatch(/9% left/)
+  await clock.advance(5 * 60_000)
+  expect(await row('session')).toMatch(/resets in 2h 5m/)
 
-  // The countdown goes on by itself.
-  await clock.advance(60_000)
-  expect(lines.at(-1)).toMatch(/resets in 2h 9m/)
+  // A narrow chat keeps the numbers and lets the rest go.
+  const slim = await $.ui.mount({ ...BAND, props: { ...BAND.props, bodyColumns: 50 }, surface: 'desktop' })
+  expect(await row('session', slim)).toMatch(/9% left/)
+  expect(await row('session', slim)).not.toMatch(/2h/)
+  await slim.unmount()
+  await ui.unmount()
 
-  // Off a subscription there is nothing to show, and a passed reset is no longer a reading.
+  // Green, amber, red; off a subscription nothing; a passed reset is no longer a reading.
+  const tone = (percentUsed: number) => meters({ at: T, windows: [{ ...rateLimits[1]!, percentUsed }] }, T)[0]!.tone
+  expect([0, 49, 50, 79, 80, 100].map(tone)).toEqual(['good', 'good', 'low', 'low', 'out', 'out'])
+  expect(meters(null, T)).toEqual([])
   expect(usageLine(null, T)).toBeUndefined()
-  expect(usageLine({ at: T, windows: rateLimits }, T + 3 * H)).toBe('Session just reset · Week 41%')
-  expect(usageLine({ at: T, windows: [{ ...rateLimits[1]!, percentUsed: 85 }] }, T)).toBe('Week 85%, resets in 3d 4h')
+  expect(usageLine({ at: T, windows: rateLimits }, T + 3 * H)).toBe('Session just reset · Week 35% left, resets in 3d 1h')
 })
 
 test('a card that shows the same is the very same picture, however late it is', () => {

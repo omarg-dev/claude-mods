@@ -13,7 +13,7 @@ import type { Place } from './moods'
 import { PALETTE } from './palette'
 import { fileName, say } from './say'
 import { DEFAULT_PREFS, STYLES, buildSound, describe, styleOf } from './sound'
-import { isLimits, usageLine } from './usage'
+import { BAR, WORD_COLOR, isLimits, meterBar, meterIcon, meters, usageLine } from './usage'
 import type { Limits } from './usage'
 
 // Claude Twin: a live model of this session.
@@ -101,11 +101,14 @@ async function applyTheme($: EngineInterface, prefs: SoundPrefs) {
   }
 }
 
-// The line under the prompt: how much of the plan's limits is used. The last
-// reading is kept for every chat, so a new or idle one shows the newest.
+// How much of the plan's limits is left. The last reading is kept for every
+// chat, so a new or idle one shows the newest. It is a row of the HUD; only the
+// terminal, which has no HUD, gets the line under the prompt: that one is plain
+// text, and the app writes the mod's name before it.
 const LIMITS_KEY = 'plan-limits-1'
 let limits: Limits | null = null
 let shownLine: string | undefined
+let isTerminal = false
 
 async function showUsage($: EngineInterface, fresh: Limits['windows'] = []) {
   try {
@@ -120,7 +123,8 @@ async function showUsage($: EngineInterface, fresh: Limits['windows'] = []) {
     const line = usageLine(limits, now)
     if (line === shownLine) return
     shownLine = line
-    $.ui.status(line)
+    if (isTerminal) $.ui.status(line)
+    else await update($, tick, x => x + 1)
   } catch (error) {
     $.ui.log(`twin: usage not shown: ${String(error)}`)
   }
@@ -305,6 +309,8 @@ export const register: Register = on => {
       await $.store.set(CLEARED_KEY, true)
     }
 
+    // Takes away the line an earlier version left under the prompt.
+    if (!isTerminal) $.ui.status(undefined)
     await showUsage($, await $.session.usage().then(u => u.rateLimits, () => []))
     $.clock.every(60_000, () => void showUsage($))
 
@@ -349,6 +355,10 @@ export const register: Register = on => {
   // its instrument has something going on, and on hover at any time.
   on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
     if (e.plugin !== $.plugin.name) return next(e)
+    if (e.surface === 'terminal' && !isTerminal) {
+      isTerminal = true
+      $.ui.status(shownLine)
+    }
     if (e.surface === 'terminal' || e.props.hasSurvey || (await read($, hudHidden))) {
       drawnAt.delete('band')
       return next(e)
@@ -359,6 +369,8 @@ export const register: Register = on => {
     const o = await others($)
     const { Box, Button, Svg, Text } = $.ui.resolve(e)
     const words = chipWords(t, now, o.delve, o.flights)
+    const usage = meters(limits, now)
+    const room = e.props.bodyColumns
     const chosen = await read($, modes)
     const state = KINDS.map(k => {
       const live = isLive(k, t, now, o.delve, o.flights)
@@ -419,7 +431,8 @@ export const register: Register = on => {
     return (
       <Box flexDirection="column">
         <Box height={0} />
-        <Box key="hud-row" flexDirection="row" alignItems="flex-end" gap="sm" {...cover}>
+        <Box key="hud-cover" flexDirection="column" gap="xs" {...cover}>
+        <Box key="hud-row" flexDirection="row" alignItems="flex-end" gap="sm">
         {state.map(({ k, live, mode, isShown, motion }) => (
           <Box key={`chip-${k}`} width="33%" flexDirection="column">
             <Box display={isShown ? 'flex' : 'none'} hover={isShown ? undefined : { display: 'flex' }}>
@@ -444,6 +457,20 @@ export const register: Register = on => {
             </Button>
           </Box>
         ))}
+        </Box>
+        {usage.length > 0 && (
+          <Box key="usage-row" flexDirection="row" justifyContent="space-between" gap="sm">
+            {usage.map(m => (
+              <Box key={`usage-${m.id}`} flexDirection="row" gap="xs" alignItems="center">
+                <Svg source={meterIcon(m)} alt="" width={18} height={18} />
+                <Text>{m.name}</Text>
+                <Svg source={meterBar(m)} alt={`${m.name}: ${m.words}`} {...BAR} />
+                {m.tone === 'unknown' ? <Text dimColor>{m.words}</Text> : <Text color={WORD_COLOR[m.tone]} weight="semibold" tabular>{m.words}</Text>}
+                {m.reset !== null && room >= 56 && <Text dimColor tabular>{room >= 84 ? `resets in ${m.reset}` : m.reset}</Text>}
+              </Box>
+            ))}
+          </Box>
+        )}
         </Box>
       </Box>
     )

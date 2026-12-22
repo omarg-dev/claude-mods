@@ -34,7 +34,7 @@ Mods are code that runs on your computer with your permissions, so read one befo
 - `/twin` opens a panel with what Claude is doing, what it did, and which files it touched.
 - `/hud` shows or hides the cards. `/hud reset` puts them back to opening by themselves.
 - `/sound` sets the background sound: `0-100`, `mute`, `unmute`, or a style (`felt`, `rain`, `arcade`, `delve`). It's off until you press the speaker in the title bar.
-- The line under the prompt shows how much of your session and weekly limits you've used.
+- Two meters above the prompt show how much of your session and weekly limits is left: green, amber under half, red in the last fifth.
 
 ## delve
 
@@ -76,5 +76,3 @@ claude plugin test ./delve
 ## License
 
 [MIT](LICENSE), for the code, art, sounds and story. The exception is `session-twin/hooks/make-colors.js` and its `.d.ts`, a helper that Anthropic ships with Claude Code for mods to copy.
-
-This is a fan project. It isn't made or endorsed by Anthropic.
