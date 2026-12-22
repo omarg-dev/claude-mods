@@ -250,6 +250,13 @@ export function steady(place: string, source: string, moments = ''): string {
   return source
 }
 
+// For a picture in a panel: never the same text twice. The app lifts a picture
+// that stayed the same out of the panel on screen before it swaps the redrawn one
+// in; with the panel focused it then measures one with no pictures in it, and the
+// scroll falls to the top. A new picture is drawn beside the old until the swap.
+let draws = 0
+export const anew = (source: string): string => source.replace(/<\/svg>\s*$/, `<!--${(draws += 1)}--></svg>`)
+
 // Drawings kept by what they were made from: a redraw every couple of seconds
 // then costs a look-up. The oldest go once there are many.
 const kept = new Map<string, string>()

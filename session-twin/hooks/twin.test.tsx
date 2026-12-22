@@ -3,6 +3,7 @@ import { expect, mock, test } from 'claude-code/testing'
 import type { SubStat, Subsystem, Twin } from '../types'
 import { SUBS } from './art'
 import { GROUND, icon, mini, steady } from './hud'
+import { DEFAULT_PREFS } from './sound'
 import { meters, usageLine } from './usage'
 
 const PANE = {
@@ -394,4 +395,45 @@ test('a card that shows the same is the very same picture, however late it is', 
     // Something new to tell one from the next draws it again.
     expect(steady(kind, mini(kind, t, 1450, null, []), 'another blow')).not.toBe(first)
   }
+})
+
+// The app moves a picture that stayed the same out of a panel before it swaps the
+// panel: with the focus in it, the scroll then fell to the top.
+test('no picture in the panel is the same twice, so a focused panel keeps its scroll', async ($, on) => {
+  mock.clock(on, { now: 1_000_000 })
+  mock.store(on)
+  const pics = async () => {
+    const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+    const all = (await ui.findAll({ type: 'Svg' })).map(p => p.props)
+    await ui.unmount()
+    return all
+  }
+  const [first, second] = [await pics(), await pics()]
+  expect(first.length).toBeGreaterThan(0)
+  for (const p of [...first, ...second]) {
+    expect(p.height).toBeGreaterThan(0)
+    expect(String(p.source).endsWith('</svg>')).toBe(true)
+  }
+  expect(second.filter(p => first.some(q => q.source === p.source))).toEqual([])
+})
+
+test('sound starts on at 30%, once for older settings too, and what is chosen after stays', async ($, on) => {
+  mock.clock(on, { now: 1_000_000 })
+  const kept = new Map<string, unknown>([['sound-prefs-1', { volume: 0.6, isMuted: true, hasAmbience: true, style: 'rain' }]])
+  on('store.get', (_, e) => ({ value: kept.get(e.key) }) as never)
+  on('store.set', (_, e) => {
+    kept.set(e.key, e.value)
+    return { value: undefined } as never
+  })
+  on('command.register', () => ({ value: { command: 'x' } }))
+  on('ui.status', () => ({ value: undefined }))
+  on('ui.close', () => ({ value: undefined }))
+  on('theme.set', () => ({ value: { isDrawn: true, requestId: 'backdrop' } }))
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  expect(DEFAULT_PREFS).toMatchObject({ volume: 0.3, isMuted: false })
+  await $.session.start({ cwd: '/', surface: null, isInteractive: true })
+  expect(kept.get('sound-prefs-1')).toMatchObject({ volume: 0.3, isMuted: false, style: 'rain' })
+  kept.set('sound-prefs-1', { volume: 0.8, isMuted: true, hasAmbience: true, style: 'rain' })
+  await $.session.start({ cwd: '/', surface: null, isInteractive: true })
+  expect(kept.get('sound-prefs-1')).toMatchObject({ volume: 0.8, isMuted: true })
 })

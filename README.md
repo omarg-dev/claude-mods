@@ -33,7 +33,7 @@ Mods are code that runs on your computer with your permissions, so read one befo
 - Click a chip to pin its card, hide it, or let it open by itself again.
 - `/twin` opens a panel with what Claude is doing, what it did, and which files it touched.
 - `/hud` shows or hides the cards. `/hud reset` puts them back to opening by themselves.
-- `/sound` sets the background sound: `0-100`, `mute`, `unmute`, or a style (`felt`, `rain`, `arcade`, `delve`). It's off until you press the speaker in the title bar.
+- `/sound` sets the background sound: `0-100`, `mute`, `unmute`, or a style (`felt`, `rain`, `arcade`, `delve`). It starts at 30%, once you press the speaker in the title bar.
 - Two meters above the prompt show how much of your session and weekly limits is left: green, amber under half, red in the last fifth.
 
 ## delve

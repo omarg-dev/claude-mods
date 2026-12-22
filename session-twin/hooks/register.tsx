@@ -11,6 +11,7 @@ import type { CardKind } from './hud'
 import { AREAS, placeOf } from './moods'
 import type { Place } from './moods'
 import { PALETTE } from './palette'
+import { anew } from './ink'
 import { fileName, say } from './say'
 import { DEFAULT_PREFS, STYLES, buildSound, describe, styleOf } from './sound'
 import { BAR, WORD_COLOR, isLimits, meterBar, meterIcon, meters, usageLine } from './usage'
@@ -38,6 +39,7 @@ const twin = atom({ plugin: 'session-twin', key: 'twin' } as const, fresh(0), { 
 const tick = atom({ plugin: 'session-twin', key: 'tick' } as const, 0)
 const sound = atom({ plugin: 'session-twin', key: 'sound' } as const, DEFAULT_PREFS, { shape: 'sound-1' })
 const SOUND_KEY = 'sound-prefs-1'
+const LEVEL_KEY = 'sound-level-30'
 const hudHidden = atom({ plugin: 'session-twin', key: 'hudHidden' } as const, false)
 const HUD_KEY = 'hud-hidden-1'
 // How each chip's card behaves, chosen by clicking the chip and kept across
@@ -267,7 +269,7 @@ async function cardSvg($: EngineInterface, kind: CardKind, columns: number): Pro
   const now = await $.clock.now()
   const o = await others($)
   const { source, height } = card(kind, t, now, o.delve, o.flights, columns * CELL)
-  return { source: steady(`panel ${kind}`, source, kind === 'delve' ? momentsOf(o.delve) : ''), height, width: FULL }
+  return { source: anew(source), height, width: FULL }
 }
 
 export const register: Register = on => {
@@ -293,7 +295,14 @@ export const register: Register = on => {
     })
 
     const stored = await $.store.get(SOUND_KEY)
-    const prefs = isPrefs(stored) ? stored : DEFAULT_PREFS
+    // Once, for whoever has settings from when it started at 60%: on, at the new
+    // volume, in the style they picked. What they change after that stays.
+    const isRenewed = (await $.store.get(LEVEL_KEY)) === true
+    const prefs = !isPrefs(stored) ? DEFAULT_PREFS : isRenewed ? stored : { ...stored, volume: DEFAULT_PREFS.volume, isMuted: false }
+    if (!isRenewed) {
+      await $.store.set(SOUND_KEY, prefs)
+      await $.store.set(LEVEL_KEY, true)
+    }
     await update($, sound, () => prefs)
     await applyTheme($, prefs)
 
@@ -704,7 +713,7 @@ export const register: Register = on => {
           </Box>
           <Text dimColor>{styleOf(prefs).what}</Text>
           {styleOf(prefs).id === 'delve' && !prefs.isMuted && <Text>Now: {AREAS[(await whereabouts($)).area]}</Text>}
-          <Text dimColor>Off by default: press the speaker in this chat's title bar once. It plays while the Claude window is in front, whether this panel is open or not.</Text>
+          <Text dimColor>To hear it, press the speaker in this chat's title bar once. It plays while the Claude window is in front, whether this panel is open or not.</Text>
         </Box>
       </Box>
     )

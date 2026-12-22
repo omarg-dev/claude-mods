@@ -407,3 +407,23 @@ test('the reset asks first, can be refused, and then leaves nothing behind', asy
   expect(await ui.find({ key: 'page' })).toBeDefined()
   await ui.unmount()
 })
+
+// The app moves a picture that stayed the same out of a panel before it swaps the
+// panel: with the focus in it, the scroll then fell to the top.
+test('no picture in the panel is the same twice, so a focused panel keeps its scroll', async ($, on) => {
+  mock.clock(on, { now: 1_000_000 })
+  mock.store(on)
+  const pics = async () => {
+    const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+    const all = (await ui.findAll({ type: 'Svg' })).map(p => p.props)
+    await ui.unmount()
+    return all
+  }
+  const [first, second] = [await pics(), await pics()]
+  expect(first.length).toBeGreaterThan(0)
+  for (const p of [...first, ...second]) {
+    expect(p.height).toBeGreaterThan(0)
+    expect(String(p.source).endsWith('</svg>')).toBe(true)
+  }
+  expect(second.filter(p => first.some(q => q.source === p.source))).toEqual([])
+})

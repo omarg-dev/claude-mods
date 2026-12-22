@@ -29,7 +29,7 @@ import {
   unleash,
   upgradeIcon,
 } from './game'
-import { steady } from './ink'
+import { anew } from './ink'
 import { LOOKS, biome, nextLook, tierOf } from './pixels'
 import { HIT_GAP_MS, fileOf, gainOf, sfxFor } from './sfx'
 import type { Sfx } from './sfx'
@@ -277,7 +277,7 @@ export const register: Register = on => {
         const frame = stageFrame(e.props.bodyColumns * CELL)
         set = (
           <Box>
-            <Svg source={stage(shot, looksOf(castOf(act.story)), act.up, act.story.seed, at, at - act.at, frame)} width={4096} height={frame.height} alt={shot.title ?? playing.title} />
+            <Svg source={anew(stage(shot, looksOf(castOf(act.story)), act.up, act.story.seed, at, at - act.at, frame))} width={4096} height={frame.height} alt={shot.title ?? playing.title} />
           </Box>
         )
       }
@@ -351,11 +351,11 @@ export const register: Register = on => {
       const frame = frameFor(e.props.bodyColumns * CELL)
       picture = (
         <Box>
-          <Svg source={steady('arena', arena(s, now, await read($, isBusy), frame.cols, frame.unit), [s.lastHit?.at, s.lastKill, s.lastBuy?.at, s.soul?.firedAt].join())} width={4096} height={frame.height} alt={`Floor ${s.floor}: you versus ${s.monster.name}`} />
+          <Svg source={anew(arena(s, now, await read($, isBusy), frame.cols, frame.unit))} width={4096} height={frame.height} alt={`Floor ${s.floor}: you versus ${s.monster.name}`} />
         </Box>
       )
-      tile = (id, level, isLit) => <Svg source={upgradeIcon(id, level, isLit)} alt="" width={48} height={48} />
-      giftTile = (id, isLit) => <Svg source={giftIcon(id, isLit)} alt="" width={48} height={48} />
+      tile = (id, level, isLit) => <Svg source={anew(upgradeIcon(id, level, isLit))} alt="" width={48} height={48} />
+      giftTile = (id, isLit) => <Svg source={anew(giftIcon(id, isLit))} alt="" width={48} height={48} />
     }
     const showsHelp = await read($, isHelpOpen)
     const tipNo = (await read($, tipAt)) % TIPS.length
@@ -365,7 +365,7 @@ export const register: Register = on => {
       isTipDrawn = true
       if (e.surface !== 'terminal') {
         const { Svg } = $.ui.resolve(e)
-        tipArt = <Svg source={tipIcon(tip)} alt="" width={48} height={48} />
+        tipArt = <Svg source={anew(tipIcon(tip))} alt="" width={48} height={48} />
       }
     }
     const nextTip = async () => {

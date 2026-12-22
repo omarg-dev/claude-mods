@@ -11,7 +11,7 @@ import type { Gain, Place } from './moods'
 //
 // No style ticks on every tool call: Claude makes dozens a minute.
 
-export const DEFAULT_PREFS: SoundPrefs = { volume: 0.6, isMuted: false, hasAmbience: true, style: 'felt' }
+export const DEFAULT_PREFS: SoundPrefs = { volume: 0.3, isMuted: false, hasAmbience: true, style: 'felt' }
 
 export const STYLES: readonly { id: SoundStyle; name: string; what: string; hasAmbience: boolean }[] = [
   { id: 'felt', name: 'Soft keys', what: 'A warm chord that never stops, with a slow felt piano over it.', hasAmbience: true },
