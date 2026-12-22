@@ -1,0 +1,24 @@
+{
+  "name": "ven-mods",
+  "description": "A living dark theme, an idle roguelike and a subagent tracker for Claude Code.",
+  "owner": {
+    "name": "Ven"
+  },
+  "plugins": [
+    {
+      "name": "session-twin",
+      "source": "./session-twin",
+      "description": "A dark theme with a living grid, and three small cards above the prompt that show what Claude is doing."
+    },
+    {
+      "name": "delve",
+      "source": "./delve",
+      "description": "An idle pixel-art roguelike that plays itself while Claude works, with a story that changes every run."
+    },
+    {
+      "name": "atc",
+      "source": "./atc",
+      "description": "Tracks your subagents: what each one is doing, how far it is, and when two of them touch the same file."
+    }
+  ]
+}

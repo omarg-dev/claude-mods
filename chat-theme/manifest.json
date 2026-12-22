@@ -1,0 +1,9 @@
+{
+  "manifest_version": 3,
+  "name": "Ven chat theme",
+  "version": "0.1.0",
+  "description": "The session-twin look for normal Claude chats: near-black violet, faded grid, drifting dark patches.",
+  "content_scripts": [
+    { "matches": ["https://claude.ai/*"], "css": ["theme.css"], "js": ["theme.js"], "run_at": "document_start" }
+  ]
+}

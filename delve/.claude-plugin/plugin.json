@@ -1,0 +1,11 @@
+{
+  "name": "delve",
+  "version": "0.1.0",
+  "description": "An idle pixel-art roguelike that plays itself while Claude works, with a story that changes every run.",
+  "author": {
+    "name": "Ven"
+  },
+  "types": "./types/index.d.ts",
+  "license": "MIT",
+  "repository": "https://github.com/omarg-dev/claude-mods"
+}
