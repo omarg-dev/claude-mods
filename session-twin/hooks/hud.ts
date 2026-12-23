@@ -23,7 +23,7 @@ export type DelveView = {
   chest: { gold: number; expiresAt: number } | null
   // How many upgrades the gold covers now; Delve counts them.
   canBuy: number
-  // How many scenes of its story wait to be watched.
+  // Whether a scene of its story waits, with the game paused until it is watched.
   scenes: number
   // How many soul gifts the shards cover, the most health there can be, and the
   // soul fire: 1 is a full bar, null while the hero has none.
@@ -438,7 +438,7 @@ function fight(d: DelveView, now: number, isBusy: boolean, cols: number, rows: n
     {
       floor: d.floor,
       hue: d.monster.hue,
-      isBusy,
+      isBusy: isBusy && d.scenes === 0,
       now,
       up: d.up,
       hasChest: d.chest !== null && d.chest.expiresAt > now,
@@ -469,13 +469,13 @@ function overlay(d: DelveView, now: number, isBusy: boolean, drawn: Scene, cols:
   const y = rows > 45 ? 4 : 3
   const line = floorY + (rows - floorY - tall) / 2
   const blow = hit === null ? '' : `<g class="hit" style="animation-delay:-${age}ms">${words(blowText(hit.text, hit.isCrit), hit.isHurt ? drawn.heroX + 8 : drawn.foeX, Math.max(hit.isHurt && d.fire !== null && rows > 45 ? y + 13 : y + 7, (hit.isHurt ? floorY - 34 : drawn.foeTop) - 3 - tall - k), hit.isHurt ? '#ff8f8f' : hit.isCrit ? '#ffd23f' : '#ffffff', 'middle', [pad - 1, cols - pad + 1], k, isSmall)}</g>`
-  return `<g style="--a:${age}ms">${healthBar(pad, y, bar, d.hp / max, lost.you, 'you')}${healthBar(cols - pad - bar, y, bar, m.hp / m.max, lost.foe, m.isBoss ? 'boss' : 'foe')}${d.fire !== null && rows > 45 ? soulBar(pad, y + 6, bar, d.fire) : ''}</g>${words(isBusy ? 'Auto' : hit !== null ? 'Fight' : 'Camp', pad, line, isBusy ? '#5fd68a' : '#a8a2c0', 'start', undefined, k, isSmall)}${words(m.name, cols - pad, line, m.isBoss ? '#ffc9a8' : '#e4e0f0', 'end', undefined, k, isSmall)}${blow}`
+  return `<g style="--a:${age}ms">${healthBar(pad, y, bar, d.hp / max, lost.you, 'you')}${healthBar(cols - pad - bar, y, bar, m.hp / m.max, lost.foe, m.isBoss ? 'boss' : 'foe')}${d.fire !== null && rows > 45 ? soulBar(pad, y + 6, bar, d.fire) : ''}</g>${words(d.scenes > 0 ? 'Paused' : isBusy ? 'Auto' : hit !== null ? 'Fight' : 'Camp', pad, line, d.scenes > 0 ? '#ffd23f' : isBusy ? '#5fd68a' : '#a8a2c0', 'start', undefined, k, isSmall)}${words(m.name, cols - pad, line, m.isBoss ? '#ffc9a8' : '#e4e0f0', 'end', undefined, k, isSmall)}${blow}`
 }
 
 // The one thing worth doing in the dungeon now.
 function callToAct(d: DelveView, now: number, otherwise: string): string {
+  if (d.scenes > 0) return 'Paused: a scene is waiting for you'
   if (d.chest !== null && d.chest.expiresAt > now) return 'A chest is waiting: open it'
-  if (d.scenes > 0) return 'A new scene is waiting'
   if (d.fire !== null && d.fire >= 1) return 'Your soul fire is ready'
   if (d.gifts > 0) return 'You can afford a soul gift'
   if (d.canBuy > 0) return `${d.canBuy} upgrade${d.canBuy > 1 ? 's' : ''} you can buy now`
@@ -669,7 +669,7 @@ export function isLive(kind: CardKind, t: Twin, now: number, delve: DelveView | 
   const isFighting = delve.lastHit !== null && now - delve.lastHit.at < 6000
   const isLow = delve.hp / (20 + delve.up.armor * 10) < 0.35
   const hasChest = delve.chest !== null && delve.chest.expiresAt > now
-  return isFighting || (t.status === 'busy' && (hasChest || delve.monster.isBoss || isLow))
+  return isFighting || (t.status === 'busy' && (delve.scenes > 0 || hasChest || delve.monster.isBoss || isLow))
 }
 
 // All a drawing shows that changes with the clock alone: what is lit, what just

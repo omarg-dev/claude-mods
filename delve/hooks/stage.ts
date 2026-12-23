@@ -8,15 +8,12 @@ import type { Figure, Grade } from './ink'
 import { BEAT_MS, cssFor, foeSprite, tierOf, words } from './pixels'
 import type { Levels } from './pixels'
 import { guideOne, keeperOne, lostOne, rivalOne } from './players'
-import type { Actor, Cast, Effect, Place, Shot } from './story'
+import { PEOPLE } from './tale'
+import type { Actor, Effect, Place, Shot } from './tale'
 
 export const ROWS = 84
 const FLOOR = 66
 const BAR = 6
-
-// The part of a cast the pictures need; the rest is words.
-export type Looks = { temper: string; rival: string; hues: Cast['hues']; looks: Cast['looks'] }
-export const looksOf = (c: Cast): Looks => ({ temper: c.temper.id, rival: c.rival.id, hues: c.hues, looks: c.looks })
 
 // ---------- small tools ----------
 
@@ -28,7 +25,9 @@ const hsl = (h: number, s: number, l: number) => toHex([((h % 360) + 360) % 360,
 // Everything as one flat shadow, with its lightest parts a shade up.
 const shadowed: Grade = hex => (toHsl(hex)[2] > 0.6 ? '#2a1f3a' : '#120b1c')
 
-type Set = { still: (c: Pix, W: number) => void; alive?: (W: number, seed: number) => string }
+type Set = { still: (c: Pix, W: number) => void; alive?: (W: number, hue: number) => string }
+// The eye that watches has the color of the eye you own.
+const EYES = [262, 42, 150, 215, 352, 300]
 
 // A sky of hard bands from one color to the next.
 const bands = (c: Pix, W: number, y0: number, y1: number, colors: readonly string[]) => {
@@ -227,9 +226,8 @@ const SETS: Record<Exclude<Place, 'room'>, Set> = {
       for (let i = 0; i < 16; i++) { let x = m + (i % 2 ? 46 : -46) - (i % 2 ? 1 : -1) * rand(i, 60) * 6; let y = 42 + (i / 16 - 0.5) * 16; for (let k = 0; k < 14; k++) { c.put(x, y, '#c25a72'); x += i % 2 ? -1 : 1; y += Math.round((rand(i, k + 61) - 0.5) * 2) * 0.5 } }
       for (let j = -40; j <= 40; j++) for (let i = -40; i <= 40; i++) if (i * i + j * j > 4000) c.put(m + i, 42 + j, '#07040c')
     },
-    alive: (W, seed) => {
+    alive: (W, h) => {
       const m = Math.round(W / 2)
-      const h = Math.floor(rand(seed, 5) * 360)
       const iris = once(`iris ${h}`, () => {
         const c = new Pix(45, 45, 22, 22)
         c.disc(0, 0, 21, (i, j) => { const r = Math.hypot(i, j); const a = Math.atan2(j, i); return r > 19 ? hsl(h, 0.6, 0.14) : r < 8 ? '#07040c' : hsl(h + (r < 12 ? 40 : 0), 0.7, 0.24 + (rand(Math.floor(a * 9) + 40, r > 14 ? 1 : 2) * 0.24)) })
@@ -286,38 +284,41 @@ const SETS: Record<Exclude<Place, 'room'>, Set> = {
 
 type Drawn = { svg: string; w: number; h: number; fly: number }
 const people = (key: string, f: Figure, grade: Grade): Drawn => ({ svg: once(`who ${key}`, () => figure(f, grade)), w: f.w, h: f.h, fly: 0 })
-function heroSvg(up: Levels, grade: Grade, key: string): Drawn {
+// Among people a gun is put away: nobody talks with one in the face.
+function heroSvg(up: Levels, grade: Grade, key: string, isCalm = false): Drawn {
   const [armor, arm] = [tierOf(up.armor), tierOf(up.blade)]
   const look = heroLook(armor)
   const held = look.style === 'gun' ? shotgun(arm) : look.style === 'fist' ? fists(arm) : blade(arm)
   const tint = (art: string) => (grade === plain ? art : art.replace(/#[0-9a-f]{6}/gi, m => grade(m)))
-  return { w: 16, h: 21, fly: 0, svg: once(`hero ${armor} ${arm} ${key}`, () => {
+  return { w: 16, h: 21, fly: 0, svg: once(`hero ${armor} ${arm} ${key} ${isCalm && look.style === 'gun'}`, () => {
     const weapon = `<g transform="translate(${look.hand[0]} ${look.hand[1]})">${held}</g>`
     const arms = figure(heroArms(armor))
+    if (isCalm && look.style === 'gun') return tint(`${figure(heroFigure(armor))}<g class="dz-br">${arms}</g>`)
     return tint(figure(heroFigure(armor)) + `<g class="dz-br">${look.style === 'fist' ? arms + weapon : weapon + arms}</g>`)
   }) }
 }
-function drawn(a: Actor, look: Looks, up: Levels, seed: number): Drawn {
+function drawn(a: Actor, up: Levels, isCalm: boolean): Drawn {
   const g: Grade = a.dark === true ? shadowed : plain
   const k = a.dark === true ? 'dark' : 'lit'
-  switch (a.who) {
-    case 'guide': return people(`guide ${look.temper} ${look.hues.guide} ${k}`, guideOne(look.temper, look.hues.guide), g)
-    case 'lost': return people(`lost ${look.looks.lost} ${look.hues.lost} ${k}`, lostOne(look.looks.lost, look.hues.lost), g)
+  if (a.who === 'foe') { const f = foeSprite(a.foe ?? 'Skeleton'); return { ...f, svg: a.dark === true ? f.svg.replace(/#[0-9a-f]{6}/gi, m => shadowed(m)) : f.svg } }
+  if (a.who === 'hero' || a.who === 'voice' || a.who === 'none') return heroSvg(up, g, k, isCalm)
+  const { kind, look, hue } = PEOPLE[a.who]
+  switch (kind) {
+    case 'guide': return people(`${a.who} ${k}`, guideOne(look, hue), g)
+    case 'lost': return people(`${a.who} ${k}`, lostOne(Number(look), hue), g)
     case 'keeper': return people(`keeper ${k}`, keeperOne(), g)
     case 'rival': {
-      const f = rivalOne(look.rival, look.hues.rival)
-      if (f !== null) return people(`rival ${look.rival} ${look.hues.rival} ${k}`, f, g)
+      const f = rivalOne(look, hue)
+      if (f !== null) return people(`${a.who} ${k}`, f, g)
       // The one with your face: your own gear, in colors that are not yours.
       const turned: Grade = hex => { const [h, s, l] = toHsl(hex); return l < 0.08 || l > 0.95 ? hex : g(toHex([(h + 150) % 360, s * 0.75, l])) }
-      return heroSvg({ ...up, blade: up.blade + 3 }, turned, `twin ${k}`)
+      return heroSvg({ ...up, blade: up.blade + 3 }, turned, `twin ${k}`, true)
     }
-    case 'foe': { const f = foeSprite(a.foe ?? 'Skeleton'); return { ...f, svg: a.dark === true ? f.svg.replace(/#[0-9a-f]{6}/gi, m => shadowed(m)) : f.svg } }
-    default: return heroSvg(up, g, k)
   }
 }
 
-function actor(a: Actor, W: number, look: Looks, up: Levels, seed: number, isBeast: boolean): string {
-  const d = drawn(a, look, up, seed)
+function actor(a: Actor, W: number, up: Levels, isBeast: boolean, isCalm: boolean): string {
+  const d = drawn(a, up, isCalm)
   const x = Math.round(a.x * W - d.w / 2)
   const y = FLOOR - d.h - Math.round(d.fly * 0.6) - (a.up ?? 0)
   // Monsters are drawn looking to the left already.
@@ -367,15 +368,16 @@ export function stageFrame(width: number): Frame {
 }
 
 // One shot, `age` milliseconds after it began.
-export function stage(shot: Shot, look: Looks, up: Levels, seed: number, now: number, age: number, { cols: W, unit: U }: Frame): string {
+export function stage(shot: Shot, up: Levels, seed: number, now: number, age: number, { cols: W, unit: U }: Frame): string {
   const isRoom = shot.place === 'room'
   let set: string
   if (isRoom) { const b = backdrop(shot.floor, W, ROWS, FLOOR); set = b.still + b.alive } else {
     const s = SETS[shot.place as Exclude<Place, 'room'>]
-    set = once(`set ${shot.place} ${W}`, () => { const c = new Pix(W, ROWS); s.still(c, W); return c.svg() }) + (s.alive?.(W, seed) ?? '')
+    set = once(`set ${shot.place} ${W}`, () => { const c = new Pix(W, ROWS); s.still(c, W); return c.svg() }) + (s.alive?.(W, EYES[tierOf(up.eye)] ?? 262) ?? '')
   }
   const fx = shot.fx.map(k => EFFECTS[k](W))
-  const cast = shot.actors.map(a => actor(a, W, look, up, seed, a.who === 'foe')).join('')
+  const isCalm = shot.actors.some(a => a.who in PEOPLE) || !shot.actors.some(a => a.who === 'foe') || shot.lines.some(l => l.who === 'foe')
+  const cast = shot.actors.map(a => actor(a, W, up, a.who === 'foe', isCalm)).join('')
   const world = `${set}${fx.map(f => f.under ?? '').join('')}${cast}`
   // Close: the camera stands half as far away, on whoever the shot is of.
   const eyeX = Math.round(clamp((shot.actors[0]?.x ?? 0.5) * W - W / 4, 0, W / 2))

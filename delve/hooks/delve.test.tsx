@@ -1,10 +1,11 @@
 import { expect, mock, test } from 'claude-code/testing'
 
 import type { Save } from '../types'
-import { ascend, hurt, lastFloor, maxHp, migrate, monsterFor, newSave, strike, unleash } from './game'
+import { ascend, camp, hurt, lastFloor, maxHp, migrate, monsterFor, newSave, strike, unleash } from './game'
 import { SCENE_CSS, foe, scene } from './pixels'
 import { VOWS, giveGift, soulOf, toSpend, vowsFor } from './soul'
-import { finish, plotName, sceneOf, waiting } from './story'
+import { FINDS } from './finds'
+import { cue, dueOn, finish, isFitting, isPaused, sceneOf } from './story'
 
 const PANE = {
   plugin: 'delve',
@@ -12,6 +13,9 @@ const PANE = {
   requestId: 'delve',
   props: { title: 'Delve', isFocused: false, bodyColumns: 60, placement: 'dock', scroll: { offset: 0, bodyRows: 40 }, view: {} },
 } as const
+
+// A save whose first scene has been watched.
+const begun = (s: Save): Save => ({ ...s, story: { ...s.story!, step: 1, at: s.floor } })
 
 test('tool calls fight, and gold buys upgrades', async ($, on) => {
   const clock = mock.clock(on, { now: 1_000_000 })
@@ -22,6 +26,9 @@ test('tool calls fight, and gold buys upgrades', async ($, on) => {
   on('tool.call', () => ({ result: {} }))
 
   await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  const first = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  for (const key of ['scene', 'skip', 'pick-0']) await first.press({ key })
+  await first.unmount()
   for (let i = 0; i < 40; i++) await $.tool.call({ tool: 'Bash', command: 'ls' })
 
   for (const surface of ['terminal', 'desktop'] as const) {
@@ -59,6 +66,7 @@ test('two chats share one dungeon: neither loses what the other earned', async (
   // The store as every chat on the machine sees it, with another chat able to
   // write between this one's read and its write.
   const save = {
+    story: { ...begun(newSave(0)).story, at: 15, step: 4 },
     rules: 3, gold: 100, floor: 15, best: 15, kills: 14, hp: 20, shards: 0, ascensions: 0, lastSeen: 1_000_000, log: [], chest: null, lastHit: null,
     monster: { name: 'Golem', sprite: 4, hp: 9_000, max: 9_000, isBoss: false },
     up: { blade: 0, coin: 0, eye: 0, armor: 0, familiar: 0, mine: 0 },
@@ -211,6 +219,9 @@ test('the game is heard: hits, buys, and nothing once it is turned off', async (
     return { value: undefined }
   })
   await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  const first = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  for (const key of ['scene', 'skip', 'pick-0']) await first.press({ key })
+  await first.unmount()
   for (let i = 0; i < 40; i++) {
     await $.tool.call({ tool: 'Bash', command: 'ls' })
     await clock.advance(300)
@@ -246,8 +257,34 @@ test('every endless loop of a scene changes on one shared beat', () => {
 
 // ---------- the story ----------
 
-test('a scene plays from the panel, its choice counts, and the next one waits for its floor', async ($, on) => {
-  mock.clock(on, { now: 1_000_000 })
+const HOUR = 3_600_000
+// Plays whole runs, each scene watched as it comes up, a minute a floor.
+function playOn(from: Save, runs: number, choose: (n: number, i: number) => number, each: (s: Save, scene: NonNullable<ReturnType<typeof sceneOf>>) => void = () => undefined) {
+  let s = from
+  let now = 50 * HOUR
+  let turn = 0
+  const told: { floors: number; at: number[]; keys: string[] }[] = []
+  for (let run = 0; run < runs; run++) {
+    const [at, keys]: [number[], string[]] = [[], []]
+    for (let guard = 0; guard < 4000; guard++) {
+      s = cue(s, now)
+      const scene = sceneOf(s)
+      if (scene !== null) {
+        each(s, scene)
+        at.push(s.floor)
+        keys.push(scene.key)
+        s = finish(s, scene.key, scene.options === undefined ? null : choose(scene.options.length, turn++), now)
+      } else if (s.isCleared === true) break
+      else s = strike(s, HIT, 0.9, (now += 60_000))
+    }
+    told.push({ floors: lastFloor(s), at, keys })
+    s = ascend(s, now) as Save
+  }
+  return { s, told }
+}
+
+test('a scene stops the game until it is watched, plays from the panel, and its choice counts', async ($, on) => {
+  const clock = mock.clock(on, { now: 1_000_000 })
   mock.store(on)
   const heard: string[] = []
   const said: string[] = []
@@ -265,10 +302,15 @@ test('a scene plays from the panel, its choice counts, and the next one waits fo
   on('tool.call', () => ({ result: {} }))
   await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
 
+  // A new game waits at its door: nothing moves, however hard Claude works.
+  for (let i = 0; i < 20; i++) await $.tool.call({ tool: 'Bash', command: 'ls' })
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
-  // Nothing plays by itself: the first scene waits behind a button.
+  expect(await ui.find({ type: 'Text', text: /^Best floor 1 / })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /The game is paused/ })).toBeDefined()
+  // Nothing plays by itself: the scene waits behind a button.
   expect(await ui.find({ key: 'page' })).toBeUndefined()
   await ui.press({ key: 'scene' })
+  expect(await ui.find({ type: 'Text', text: /^So far: / })).toBeDefined()
   let shots = 0
   while ((await ui.find({ key: 'page' })) !== undefined && shots < 20) {
     for (const pic of await ui.findAll({ type: 'Svg' })) expect(String(pic.props.source).length).toBeLessThan(131_072)
@@ -279,50 +321,108 @@ test('a scene plays from the panel, its choice counts, and the next one waits fo
   }
   expect(shots).toBeGreaterThan(2)
   expect(heard.some(h => h.includes('story-'))).toBe(true)
-  expect(await ui.find({ key: 'blade' })).toBeDefined()
-  expect(await ui.find({ key: 'scene' })).toBeUndefined()
-
-  // Deeper down the next is ready, and this one asks.
-  for (let i = 0; i < 40; i++) await $.tool.call({ tool: 'Bash', command: 'ls' })
-  await ui.press({ key: 'scene' })
-  await ui.press({ key: 'skip' })
-  expect(await ui.find({ key: 'page' })).toBeUndefined()
   await ui.press({ key: 'pick-0' })
   expect(await ui.find({ key: 'blade' })).toBeDefined()
+  expect(await ui.find({ key: 'scene' })).toBeUndefined()
   expect(said.some(t => t.includes('For the rest of this run'))).toBe(true)
+
+  // The game goes on, and no other scene comes hard on its heels.
+  for (let i = 0; i < 20; i++) {
+    await $.tool.call({ tool: 'Bash', command: 'ls' })
+    await clock.advance(1000)
+  }
+  expect(await ui.find({ type: 'Text', text: /^Best floor (?!1 )/ })).toBeDefined()
+  expect(await ui.find({ key: 'scene' })).toBeUndefined()
 
   // Seen again, it neither asks nor counts twice.
   const count = said.length
   await ui.press({ key: 'replay' })
-  expect(await ui.find({ key: 'pick-0' })).toBeUndefined()
   await ui.press({ key: 'skip' })
+  expect(await ui.find({ key: 'pick-0' })).toBeUndefined()
   expect(said.length).toBe(count)
   await ui.unmount()
 })
 
-test('every run tells itself to the end, never the same way twice, from a save of before the story too', async () => {
-  const { story: _, ...before } = newSave(5)
-  let s: Save = migrate({ ...before, floor: 3, ascensions: 1 })
-  expect(waiting(s)).toBeGreaterThan(0)
-  const told = new Set<string>()
-  const plots: string[] = []
-  for (let run = 0; run < 6; run++) {
-    plots.push(plotName(s))
-    s = { ...s, isCleared: true }
-    let words = ''
-    for (let scene = sceneOf(s); scene !== null; scene = sceneOf(s)) {
-      for (const shot of scene.shots) for (const line of shot.lines) {
-        expect(line.text).not.toMatch(/[{}]|undefined|NaN/)
-        words += line.text
-      }
-      s = finish(s, scene.key, scene.options === undefined ? null : run % scene.options.length)
+test('while a scene waits nothing in the dungeon changes, and a chest waits too', async () => {
+  const s = cue({ ...newSave(0), chest: { gold: 5, expiresAt: 5000 }, soul: { ...soulOf({}), charge: 2, gifts: { ...soulOf({}).gifts, fire: 1 } } }, 1000)
+  expect(isPaused(s)).toBe(true)
+  expect(strike(s, HIT, 0.9, 2000)).toBe(s)
+  expect(hurt(s, 2000)).toBe(s)
+  expect(camp(s, 0.1, 2000)).toBe(s)
+  expect(typeof unleash(s, 2000)).toBe('string')
+  const on = finish(s, 'start', 0, 9000)
+  expect(isPaused(on)).toBe(false)
+  expect(on.chest?.expiresAt).toBe(13_000)
+  expect(strike(on, HIT, 0.9, 9001).floor).toBe(2)
+})
+
+test('the longer a run, the more scenes, never close together, each where it belongs', async () => {
+  const areas = new Map(FINDS.map(f => [`find-${f.key}`, f.areas]))
+  const { s, told } = playOn(newSave(0), 7, (n, i) => i % n, (save, scene) => {
+    for (const line of scene.shots.flatMap(q => q.lines)) {
+      expect(line.text).not.toMatch(/[{}]|undefined|NaN/)
+      expect(line.text.length).toBeGreaterThan(0)
     }
-    expect(told.has(words)).toBe(false)
-    told.add(words)
-    s = ascend(s, 10_000 + run * 7_777) as Save
+    const area = areas.get(scene.key)
+    if (area !== undefined) expect(area).toContain(Math.floor(((save.floor - 1) % 100) / 10))
+  })
+  expect(told[0]!.keys.length).toBeLessThan(9)
+  expect(told[5]!.keys.length).toBeGreaterThan(told[0]!.keys.length)
+  for (const run of told) {
+    expect(run.keys.length).toBeLessThan(17)
+    expect(run.keys.at(-1)).toBe('end')
+    // The last two stand on either side of the last boss.
+    for (let i = 1; i < run.at.length - 1; i++) expect(run.at[i]! - run.at[i - 1]!).toBeGreaterThan(7)
   }
-  expect(new Set(plots).size).toBe(6)
-  expect(s.story?.legacy.runs).toBe(6)
+  // One act a run, and no find twice.
+  const { ends, found, acts } = s.story!.legacy
+  expect(acts).toBe(7)
+  expect(ends.map(e => e.split(':')[0])).toEqual(['1', '2', '3', '4', '5', '6', '7'])
+  expect(new Set(found).size).toBe(found.length)
+  expect(found.length).toBeGreaterThan(10)
+})
+
+test('what is picked decides where an act goes', async () => {
+  const walk = (first: number) => playOn(newSave(0), 6, (n, i) => (i + first) % n).s.story!.legacy
+  const [a, b] = [walk(0), walk(1)]
+  expect(a.ends).not.toEqual(b.ends)
+  expect(a.marks).not.toEqual(b.marks)
+})
+
+test('every find can be found', async () => {
+  const levelsFor: Record<string, Partial<Save['up']>> = { wanderer: { armor: 0 }, athlete: { armor: 1 }, trooper: { armor: 4 }, plumed: { armor: 8 }, royal: { armor: 13 }, void: { armor: 20 } }
+  const marks = ['bird', 'kind', 'wrote-kind']
+  for (const f of FINDS) {
+    const base = newSave(0)
+    const legacy = { ...base.story!.legacy, acts: 5, marks, found: FINDS.filter(g => g !== f).map(g => g.key) }
+    const vow = f.key === 'giant-vow' ? 'giants' : 'glass'
+    const s: Save = {
+      ...base, floor: 700 + (f.areas?.[0] ?? 0) * 10 + 4, ascensions: 8, kills: 9999, up: { ...levels(20), ...levelsFor[f.key.split('-')[0]!] },
+      soul: { ...soulOf(base), vow, gifts: { fire: 8, past: 8, life: 3, memory: 5, harvest: 3 } },
+      story: { ...base.story!, act: 6, step: 1, at: 1, falls: 9, saved: true, awayHours: 99, legacy },
+    }
+    expect(`${f.key} ${isFitting(f, s)} ${dueOn(s, 9e9)}`).toBe(`${f.key} true find-${f.key}`)
+  }
+})
+
+test('a save from before the acts starts the story where its hero stands, and keeps what it earned', async () => {
+  const base = newSave(0)
+  const old = {
+    ...base, floor: 120, best: 120, ascensions: 1, gold: 777, monster: monsterFor(120), up: levels(10),
+    story: { seed: 5, picks: [{ tag: 'spare', boon: { guard: 0.12 } }], seen: 11, peak: 120, legacy: { ends: ['x:break'], plots: ['x'], runs: 1, spared: 0, struck: 0, lastGuide: 'x' } },
+  } as unknown as Save
+  const s = migrate(old)
+  expect({ floor: s.floor, gold: s.gold, up: s.up, hp: s.monster.hp }).toEqual({ floor: 120, gold: 777, up: levels(10), hp: old.monster.hp })
+  expect(migrate(s)).toBe(s)
+  const { told } = playOn(s, 2, () => 0)
+  expect(told[0]!.at[0]).toBe(120)
+  expect(told[0]!.keys).toContain('start')
+  expect(told[0]!.keys.at(-1)).toBe('end')
+  expect(told[1]!.keys).toContain('start')
+  // Too near the bottom for an act: that run ends without one, the next has it.
+  const late = playOn(migrate({ ...old, floor: 190, monster: monsterFor(190) }), 2, () => 0)
+  expect(late.told[0]!.keys).not.toContain('start')
+  expect(late.told[1]!.keys).toContain('start')
 })
 
 // ---------- souls ----------
@@ -330,7 +430,7 @@ test('every run tells itself to the end, never the same way twice, from a save o
 const POKE = { name: 'Poke', mult: 1, bonusGold: 0 }
 
 test('soul gifts: bought with shards, kept through a fresh start, each doing its part', async () => {
-  let s: Save = { ...newSave(0), shards: 500 }
+  let s: Save = { ...begun(newSave(0)), shards: 500 }
   expect(typeof giveGift({ ...s, shards: 0 }, 'fire', 1)).toBe('string')
   for (const id of ['fire', 'past', 'life', 'memory'] as const) s = giveGift(s, id, 1) as Save
   expect(toSpend(s)).toBe(500 - 2 - 3 - 4 - 5)
@@ -375,7 +475,7 @@ test('soul gifts: bought with shards, kept through a fresh start, each doing its
 
 test('the reset asks first, can be refused, and then leaves nothing behind', async ($, on) => {
   mock.clock(on, { now: 2_000_000 })
-  const old: Save = { ...newSave(5), floor: 42, best: 42, gold: 900, shards: 30, kills: 60, lastSeen: 2_000_000 }
+  const old: Save = { ...newSave(5), story: { ...newSave(5).story!, step: 4, at: 42 }, floor: 42, best: 42, gold: 900, shards: 30, kills: 60, lastSeen: 2_000_000 }
   let disk: unknown = { ...old, soul: { ...soulOf(old), charge: 1.5, gifts: { ...soulOf(old).gifts, fire: 1 } } }
   let version = 1
   on('store.get', (_, e) => ({ value: e.key === 'save-1' ? disk : undefined, version }) as never)

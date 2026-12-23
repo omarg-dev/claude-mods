@@ -253,8 +253,8 @@ function chipWords(t: Twin, now: number, delve: ReturnType<typeof asDelve>, flig
     },
     delve: {
       name: 'Delve',
-      text: delve === null ? 'off' : `Floor ${delve.floor}${delve.monster.isBoss ? ' boss' : ''}${hasChest ? ' · chest' : ''}${isLow ? ' · low hp' : ''}`,
-      isAlert: hasChest || isLow,
+      text: delve === null ? 'off' : `Floor ${delve.floor}${delve.scenes > 0 ? ' · paused for a scene' : `${delve.monster.isBoss ? ' boss' : ''}${hasChest ? ' · chest' : ''}${isLow ? ' · low hp' : ''}`}`,
+      isAlert: (delve !== null && delve.scenes > 0) || hasChest || isLow,
     },
   }
 }

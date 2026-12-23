@@ -2,7 +2,7 @@ import type { Monster, Save, Soul, Story, UpgradeId, VowId } from '../types'
 
 import { blowText, cssFor, foe, gearArt, healthBar, scene, soulBar, textScale, words } from './pixels'
 import { FIRE_FLOORS, HITS_TO_FILL, MOST_CHARGE, PAST_EVERY, VOWS, bossShards, firePower, freshSoul, memoryShare, pastPower, soulOf, vowOf } from './soul'
-import { boonOf, castOf, finalName, freshStory } from './story'
+import { boonOf, dueOn, finalOf, freshStory, isPaused, renew } from './story'
 
 // Delve: the rules. Pure functions only, so they can be tested and previewed
 // outside the engine.
@@ -83,8 +83,8 @@ export function foeOn(s: Save, floor: number): Monster {
   const plain = monsterFor(floor)
   const hp = Math.round(plain.max * (vowOf(s).foe ?? 1))
   const m = { ...plain, hp, max: hp }
-  if (s.story === undefined || floor < lastFloor(s)) return m
-  return { ...m, name: finalName(s.story), hue: castOf(s.story).hues.rival }
+  const final = s.story === undefined || floor < lastFloor(s) ? null : finalOf(s.story)
+  return final === null ? m : { ...m, ...final }
 }
 
 // A story's seed, from when its run began and what came before it.
@@ -95,8 +95,9 @@ const seedOf = (now: number, s?: Save) => ((Math.floor(now) ^ Math.imul((s?.kill
 // lives on that floor.
 const RULES = 3
 export function migrate(s: Save): Save {
-  const story = s.story ?? { ...freshStory(seedOf(s.lastSeen, s)), peak: s.floor }
-  if (s.rules === RULES) return s.story === undefined ? { ...s, story: story } : s
+  const isNew = s.story?.v === 2
+  const story = isNew ? s.story! : renew(s.story, seedOf(s.lastSeen, s), s.floor, lastFloor(s), s.isCleared === true)
+  if (s.rules === RULES) return isNew ? s : { ...s, story }
   const m = monsterFor(s.floor)
   const left = s.monster.max > 0 ? s.monster.hp / s.monster.max : 1
   return { ...s, story, rules: RULES, monster: { ...m, hp: Math.max(1, Math.round(m.max * left)) } }
@@ -161,6 +162,7 @@ function land(s: Save, dmg: number, now: number): Save {
 
 // One hit by the hero. `roll` is a number in [0, 1).
 export function strike(s: Save, move: Move, roll: number, now: number, who = 'You'): Save {
+  if (isPaused(s)) return s
   const isYou = who === 'You'
   const was = soulOf(s)
   const hits = was.hits + (isYou ? 1 : 0)
@@ -178,6 +180,7 @@ export function strike(s: Save, move: Move, roll: number, now: number, who = 'Yo
 // All the soul fire there is, at once. What one monster does not take burns on
 // into the next, a few floors deep.
 export function unleash(s: Save, now: number): Save | string {
+  if (isPaused(s)) return 'Watch the scene first: the game is paused.'
   const was = soulOf(s)
   if (was.charge < 1) return 'The soul fire is not full yet.'
   const dmg = Math.max(1, Math.round(baseDamage(s) * firePower(was.gifts.fire) * was.charge))
@@ -192,13 +195,15 @@ export function unleash(s: Save, now: number): Save | string {
     if (!isDown) break
     left -= hp
     fell += 1
-    if (isLast) break
+    // It stops where the story has something to show.
+    if (isLast || dueOn(out, now) !== null) break
   }
   return fell > 1 ? { ...out, log: say(out, `Soul fire burned through ${fell} floors.`) } : out
 }
 
 // A failed tool call: the monster lands a hit.
 export function hurt(s: Save, now: number): Save {
+  if (isPaused(s)) return s
   // Deep monsters hit hard enough that armor counts, but no one blow takes more
   // than three fifths of all the health there can be.
   const dmg = Math.min(Math.ceil(maxHp(s) * 0.6), Math.max(1, Math.round(((3 + s.floor * 0.35 + s.floor * s.floor * 0.003) * (s.monster.isBoss ? 1.6 : 1) * 10 * (1 - boonOf(s.story).guard) * (vowOf(s).hurt ?? 1)) / (10 + s.up.armor))))
@@ -212,6 +217,7 @@ export function hurt(s: Save, now: number): Save {
       ...s,
       hp: Math.ceil(maxHp(s) / 2),
       soul: { ...soul, lives: soul.lives - 1, savedAt: now },
+      ...(s.story === undefined ? {} : { story: { ...s.story, saved: true } }),
       lastHit: { text: 'Second life', isCrit: false, isHurt: true, at: now },
       log: say(s, `${s.monster.name} should have finished you. Your second life did not agree.`),
     }
@@ -222,6 +228,7 @@ export function hurt(s: Save, now: number): Save {
     hp: maxHp(s),
     floor,
     monster: foeOn(s, floor),
+    ...(s.story === undefined ? {} : { story: { ...s.story, falls: s.story.falls + 1 } }),
     lastHit: { text: 'DEFEATED', isCrit: false, isHurt: true, at: now },
     log: say(s, `Defeated by ${s.monster.name}! You retreat to floor ${floor}.`),
   }
@@ -229,6 +236,7 @@ export function hurt(s: Save, now: number): Save {
 
 // A finished turn: the party camps, and sometimes finds a chest.
 export function camp(s: Save, roll: number, now: number): Save {
+  if (isPaused(s)) return s
   const healed = Math.min(maxHp(s), s.hp + Math.ceil(maxHp(s) * 0.4 * (1 + boonOf(s.story).rest)))
   const next = { ...s, hp: healed }
   if (roll < 0.35 && s.chest === null) {
@@ -280,7 +288,10 @@ export function ascend(s: Save, now: number, vow: VowId = 'none'): Save | string
 }
 
 // Gold the mine made while the person was away, capped at 8 hours.
-export function offline(s: Save, now: number): { save: Save; gold: number } {
+export function offline(was: Save, now: number): { save: Save; gold: number } {
+  // The longest time away in this run: the story may ask about it.
+  const hours = was.lastSeen === 0 ? 0 : (now - was.lastSeen) / 3_600_000
+  const s = was.story === undefined || hours <= was.story.awayHours ? was : { ...was, story: { ...was.story, awayHours: hours } }
   const minutes = Math.min(480, Math.max(0, (now - s.lastSeen) / 60_000))
   const gold = Math.round(s.up.mine * 0.5 * s.floor * minutes * soulMult(s))
   if (gold <= 0) return { save: { ...s, lastSeen: now }, gold: 0 }
@@ -376,7 +387,9 @@ export const TIPS: readonly Tip[] = [
   { title: 'Claude fights, you shop', text: 'Every step Claude takes is a hit.', art: 'blade', level: 1 },
   { title: 'Some hits are bigger', text: 'Agents hit hardest, then commands, then edits.', art: 'blade', level: 8 },
   { title: 'Failures hurt', text: 'When a step fails, the monster hits you.', art: 'armor', level: 4 },
-  { title: 'Your picks count', text: 'They change the fight, and how it ends.', art: 'eye', level: 8 },
+  { title: 'Scenes stop the game', text: 'Nothing moves until you have watched. Take your time.', art: 'eye', level: 4 },
+  { title: 'Your picks count', text: 'They change the fight now, and people remember them.', art: 'eye', level: 8 },
+  { title: 'Some scenes hide', text: 'What you wear, own and do can open them.', art: 'armor', level: 8 },
   { title: 'No health left?', text: 'You fall back 3 floors and carry on.', art: 'armor', level: 0 },
   { title: 'Chests crumble', text: 'They show up after replies and last 10 minutes.', art: 'coin', level: 8 },
   { title: 'Gear changes your look', text: 'Watch for it at levels 1, 4, 8, 13 and 20.', art: 'armor', level: 20 },

@@ -34,9 +34,10 @@ import { LOOKS, biome, nextLook, tierOf } from './pixels'
 import { HIT_GAP_MS, fileOf, gainOf, sfxFor } from './sfx'
 import type { Sfx } from './sfx'
 import { GIFTS, giftCost, giftEffect, giftIcon, giftsReady, giveGift, memoryShare, soulOf, toSpend, vowOf, vowsFor } from './soul'
-import { looksOf, stage, stageFrame } from './stage'
-import { ENDINGS, boonText, castOf, finish, plotName, progress, sceneAt, waiting } from './story'
-import type { Who } from './story'
+import { stage, stageFrame } from './stage'
+import { actName, boonText, cue as comeUp, finish, isPaused, progress, rumors, sceneAt, sofarOf, waiting } from './story'
+import { PEOPLE } from './tale'
+import type { Kind, Who } from './tale'
 
 // Delve: an idle dungeon crawl. Every tool call Claude makes is a hit, a
 // failed call is a hit taken, and a finished turn is a rest at camp. Your part
@@ -62,7 +63,10 @@ const isResetting = atom({ plugin: 'delve', key: 'isResetting' } as const, false
 // The scene on stage in this chat, if one is. While it plays, the panel reads
 // nothing else, so the fight going on behind it never redraws it.
 const show = atom({ plugin: 'delve', key: 'show' } as const, null as Show | null)
-const INK: Partial<Record<Who, 'suggestion' | 'warning' | 'success' | 'error'>> = { guide: 'warning', rival: 'error', lost: 'success', voice: 'suggestion', keeper: 'suggestion' }
+const INK: Record<Kind, 'suggestion' | 'warning' | 'success' | 'error'> = { guide: 'warning', rival: 'error', lost: 'success', keeper: 'suggestion' }
+const inkOf = (who: Who) => (who in PEOPLE ? INK[PEOPLE[who as keyof typeof PEOPLE].kind] : 'suggestion')
+// A scene left on stage by the version before this one is of no use to it.
+const isShow = (v: Show | null): v is Show => v !== null && typeof v.key === 'string'
 
 function isSave(v: unknown): v is Save {
   if (typeof v !== 'object' || v === null) return false
@@ -78,7 +82,7 @@ async function commit($: EngineInterface, fn: (s: Save, now: number) => Save): P
   const now = await $.clock.now()
   for (let attempt = 0; attempt < 8; attempt++) {
     const held = await $.store.get(SAVE_KEY, { isVersioned: true })
-    const made = fn(isSave(held.value) ? migrate(held.value) : newSave(now), now)
+    const made = comeUp(fn(isSave(held.value) ? migrate(held.value) : newSave(now), now), now)
     const out: Save = { ...made, lastSeen: now, canBuy: affordable(made), scenes: waiting(made), gifts: giftsReady(made), hpMax: maxHp(made) }
     const { isSet } = await $.store.set(SAVE_KEY, out, { ifVersion: held.version })
     if (!isSet) continue
@@ -95,6 +99,8 @@ let hits = 0
 
 // What just happened, heard. Never waited for: a clip lasts as long as it sounds.
 async function hear($: EngineInterface, was: Save, is: Save, now: number): Promise<void> {
+  // A scene has come up, and the game stands still: heard once.
+  if (!isPaused(was) && isPaused(is) && is.story?.step !== 0) return sound($, 'story-page')
   const sfx = sfxFor(was, is)
   if (sfx === null || !(await read($, hasSfx))) return
   if (sfx === 'hit') {
@@ -117,21 +123,24 @@ async function sound($: EngineInterface, sfx: Sfx): Promise<void> {
 async function perform($: EngineInterface, isReplay = false): Promise<void> {
   const s = await commit($, cur => cur)
   const story = s.story
-  if (story === undefined || (isReplay ? story.seen === 0 : waiting(s) === 0)) return
+  const of = isReplay ? story?.last : story?.due
+  if (story === undefined || of === null || of === undefined) return
   const at = await $.clock.now()
-  await update($, show, () => ({ story, ascensions: s.ascensions, up: s.up, scene: story.seen - (isReplay ? 1 : 0), shot: 0, at, isReplay }))
+  const picks = isReplay ? (story.last?.picks ?? 0) : story.picks.length
+  await update($, show, () => ({ story, ascensions: s.ascensions, up: s.up, ...(s.soul === undefined ? {} : { soul: s.soul }), key: of.key, floor: of.floor, picks, shot: 0, at, isReplay }))
   void cue($).catch(() => undefined)
 }
+const sceneOn = (act: Show) => sceneAt(act, act.key, act.floor, act.picks)
 async function cue($: EngineInterface): Promise<void> {
   const act = await read($, show)
-  if (act === null) return
-  await sound($, `story-${sceneAt(act, act.scene)?.shots[act.shot]?.cue ?? 'page'}`)
+  if (!isShow(act)) return
+  await sound($, `story-${sceneOn(act)?.shots[act.shot]?.cue ?? 'page'}`)
 }
 // On to the next shot, or, after the last, back to the dungeon.
 async function turnPage($: EngineInterface): Promise<void> {
   const act = await read($, show)
-  if (act === null) return
-  const scene = sceneAt(act, act.scene)
+  if (!isShow(act)) return
+  const scene = sceneOn(act)
   if (scene !== null && act.shot < scene.shots.length - 1) {
     const at = await $.clock.now()
     await update($, show, v => (v === null ? v : { ...v, shot: act.shot + 1, at }))
@@ -143,10 +152,10 @@ async function turnPage($: EngineInterface): Promise<void> {
 // The scene is over, with what was picked in it; `null` picks nothing.
 async function leave($: EngineInterface, option: number | null): Promise<void> {
   const act = await read($, show)
-  if (act === null) return
-  const scene = sceneAt(act, act.scene)
+  if (!isShow(act)) return
+  const scene = sceneOn(act)
   if (scene !== null && !act.isReplay) {
-    await mutate($, s => (s.story?.seed === act.story.seed && s.story.seen === act.scene ? finish(s, scene.key, option) : s))
+    await mutate($, (s, t) => (s.story?.seed === act.story.seed ? finish(s, act.key, option, t) : s))
     const got = option === null ? undefined : scene.options?.[option]
     if (got !== undefined) {
       void sound($, 'story-choice').catch(() => undefined)
@@ -174,7 +183,7 @@ async function openShop($: EngineInterface): Promise<void> {
   void $.ui.open({ id: PANE, title: 'Delve' })
   await mutate($, s => s)
   // A run that has not begun its story begins it here.
-  if ((await read($, show)) === null && (await read($, game)).story?.seen === 0) await perform($)
+  if ((await read($, show)) === null && (await read($, game)).story?.step === 0) await perform($)
 }
 
 export const register: Register = on => {
@@ -264,8 +273,9 @@ export const register: Register = on => {
   })
 
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
-    const act = e.props.placement === 'widget' ? null : await read($, show)
-    const playing = act === null ? null : sceneAt(act, act.scene)
+    const held = e.props.placement === 'widget' ? null : await read($, show)
+    const act = isShow(held) ? held : null
+    const playing = act === null ? null : sceneOn(act)
     if (act !== null && playing !== null) {
       const { Box, Text, Button } = $.ui.resolve(e)
       const shot = playing.shots[Math.min(act.shot, playing.shots.length - 1)]!
@@ -277,7 +287,7 @@ export const register: Register = on => {
         const frame = stageFrame(e.props.bodyColumns * CELL)
         set = (
           <Box>
-            <Svg source={anew(stage(shot, looksOf(castOf(act.story)), act.up, act.story.seed, at, at - act.at, frame))} width={4096} height={frame.height} alt={shot.title ?? playing.title} />
+            <Svg source={anew(stage(shot, act.up, act.story.seed, at, at - act.at, frame))} width={4096} height={frame.height} alt={shot.title ?? playing.title} />
           </Box>
         )
       }
@@ -286,14 +296,15 @@ export const register: Register = on => {
         <Box flexDirection="column" gap="md">
           {set}
           <Box flexDirection="row" justifyContent="space-between" alignItems="center">
-            <Text dimColor>{playing.title}</Text>
+            <Text dimColor>{playing.isFind ? `Discovery: ${playing.title}` : playing.title}</Text>
             <Text dimColor>{playing.shots.map((_, i) => (i === act.shot ? '●' : '·')).join(' ')}</Text>
           </Box>
+          {act.shot === 0 && playing.sofar !== '' && <Text dimColor>So far: {playing.sofar}</Text>}
           <Box flexDirection="column" gap="sm">
             {shot.lines.map((line, i) => (
               <Box key={`line-${i}`} flexDirection="column">
-                {line.name !== '' && <Text bold color={INK[line.who] ?? 'suggestion'}>{line.name}</Text>}
-                <Text italic={line.name === ''}>{line.text}</Text>
+                {line.name !== '' && <Text bold color={inkOf(line.who)}>{line.name}</Text>}
+                <Text>{line.text}</Text>
               </Box>
             ))}
           </Box>
@@ -351,7 +362,7 @@ export const register: Register = on => {
       const frame = frameFor(e.props.bodyColumns * CELL)
       picture = (
         <Box>
-          <Svg source={anew(arena(s, now, await read($, isBusy), frame.cols, frame.unit))} width={4096} height={frame.height} alt={`Floor ${s.floor}: you versus ${s.monster.name}`} />
+          <Svg source={anew(arena(s, now, !isPaused(s) && (await read($, isBusy)), frame.cols, frame.unit))} width={4096} height={frame.height} alt={`Floor ${s.floor}: you versus ${s.monster.name}`} />
         </Box>
       )
       tile = (id, level, isLit) => <Svg source={anew(upgradeIcon(id, level, isLit))} alt="" width={48} height={48} />
@@ -403,7 +414,8 @@ export const register: Register = on => {
     const scenes = waiting(s)
     const canAscend = s.isCleared === true && scenes === 0
     const told = progress(s)
-    const ends = s.story?.legacy.ends.length ?? 0
+    const sofar = sofarOf(s)
+    const heardOf = rumors(s)
     const last = lastFloor(s)
     const soul = soulOf(s)
     const vow = vowOf(s)
@@ -424,7 +436,10 @@ export const register: Register = on => {
       <Box flexDirection="column" gap="md">
         {picture}
         {scenes > 0 && (
-          <Button key="scene" variant="primary" label={scenes > 1 ? `Watch the next scene (${scenes} waiting)` : 'Watch the next scene'} onPress={() => perform($)} />
+          <Box flexDirection="column" gap="xs">
+            <Button key="scene" variant="primary" label="Watch the scene" onPress={() => perform($)} />
+            <Text dimColor>The game is paused until you do. No rush.</Text>
+          </Box>
         )}
         <Box flexDirection="column" gap="xs">
           <Progress label={`${s.monster.isBoss ? 'Boss: ' : ''}${s.monster.name}`} value={s.monster.hp} max={s.monster.max} valueText={`${fmt(s.monster.hp)} / ${fmt(s.monster.max)}`} color="error" />
@@ -537,16 +552,21 @@ export const register: Register = on => {
           })}
         </Box>
 
-        {told.seen > 0 && (
+        {(told.part > 0 || told.found > 0 || told.parts === 0) && (
           <Box flexDirection="column" gap="xs">
             <Box flexDirection="row" justifyContent="space-between" alignItems="center">
-              <Text bold>{plotName(s)}</Text>
-              <Button key="replay" plain dimColor label="Watch the last scene again" onPress={() => perform($, true)} />
+              <Text bold>{told.part > 0 ? actName(s) : 'The story'}</Text>
+              {s.story?.last != null && <Button key="replay" plain dimColor label="Watch the last scene again" onPress={() => perform($, true)} />}
             </Box>
+            {sofar !== '' && <Text>{sofar}</Text>}
+            {told.parts === 0 && <Text>A new story starts with your next run.</Text>}
             <Text dimColor>
-              Scene {told.seen} of {told.all}
-              {ends > 0 ? ` · ${ends} of ${ENDINGS} endings found` : ''}
+              {told.part > 0 ? `Part ${told.part} of ${told.parts} · ` : ''}
+              {told.found} of {told.all} discoveries
             </Text>
+            {heardOf.map((line, i) => (
+              <Text key={`rumor-${i}`} dimColor>Rumor: {line}</Text>
+            ))}
           </Box>
         )}
 
@@ -562,7 +582,7 @@ export const register: Register = on => {
               {vow.name}: {vow.text} {vow.shards}× shards.
             </Text>
           )}
-          {s.isCleared === true && scenes > 0 && <Text>One thing first: the story has an ending to show you.</Text>}
+          {s.isCleared === true && scenes > 0 && <Text>One thing first: there is a scene to watch.</Text>}
           {canAscend ? (
             vowsFor(s).map(v => (
               <Box key={`vow-row-${v.id}`} flexDirection="row" alignItems="center" gap="md">

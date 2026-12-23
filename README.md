@@ -51,6 +51,8 @@ Right above the prompt, you can see how much of your session and weekly limits i
 
 It plays itself while Claude works. `/delve` opens the shop.
 
+There's a story too, told one act per run, and each run picks up where the last one left off. Scenes are spread out, longer runs have more of them, and the game pauses while one waits for you. Some only show up for the right hero in the right place, or because of something you bought or did.
+
 - A run is 100 floors over 10 areas, and each fresh start adds 100 more.
 - Upgrades change how your hero looks.
 - Bosses drop soul shards. They make you stronger for good, and buy gifts that last through every fresh start.

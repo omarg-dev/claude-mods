@@ -33,17 +33,42 @@ export type Soul = {
   giftAt?: number
 }
 
-// What the endings so far leave behind, from run to run.
-export type Legacy = { ends: string[]; plots: string[]; runs: number; spared: number; struck: number; lastGuide: string }
+// What outlives a run of the story: how each act ended ('1:home'), what was
+// picked for good, which finds were found, and how many acts are over. The other
+// fields are for a chat still on the version before this one.
+export type Legacy = { ends: string[]; marks: string[]; found: string[]; acts: number; runs: number; plots: string[]; spared: number; struck: number; lastGuide: string }
 
 export type Pick = { tag: string; boon: { dmg?: number; gold?: number; crit?: number; guard?: number; rest?: number } }
 
-// This run's story: all of it follows from the seed and the picks. `seen` is how
-// many of its scenes were watched, `peak` the deepest floor of the run.
-export type Story = { seed: number; picks: Pick[]; seen: number; peak: number; legacy: Legacy }
+// This run's story. `act` is which part of the whole it tells (-1: none), `from`
+// the floor it began on, `step` how many of the act's scenes were watched,
+// `finds` how many others. `at` and `lastAt` are the floor and time of the last
+// one. While one is `due`, the game stands still.
+export type Story = {
+  v: 2
+  seed: number
+  act: number
+  from: number
+  step: number
+  at: number
+  lastAt: number
+  finds: number
+  due: { key: string; floor: number; since: number } | null
+  last: { key: string; floor: number; picks: number } | null
+  picks: Pick[]
+  // The deepest floor, how often the hero fell, whether a second life was
+  // spent, and the longest time away.
+  peak: number
+  falls: number
+  saved: boolean
+  awayHours: number
+  // For a chat still on the version before this one: nothing waits there.
+  seen: number
+  legacy: Legacy
+}
 
 // The scene on stage in this chat, with the hero's gear as it was when it began.
-export type Show = { story: Story; ascensions: number; up: Record<UpgradeId, number>; scene: number; shot: number; at: number; isReplay: boolean }
+export type Show = { story: Story; ascensions: number; up: Record<UpgradeId, number>; soul?: Soul; key: string; floor: number; picks: number; shot: number; at: number; isReplay: boolean }
 
 export type Save = {
   gold: number
@@ -62,7 +87,7 @@ export type Save = {
   chest: Chest | null
   // How many upgrades the gold covers, counted at each save for the twin's HUD.
   canBuy?: number
-  // How many scenes wait to be watched, for the same.
+  // Whether a scene waits to be watched, with the game paused: 0 or 1.
   scenes?: number
   // How many soul gifts the shards cover, and the health the hero can have.
   gifts?: number

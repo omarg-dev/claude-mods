@@ -55,7 +55,10 @@ export const biome = (floor: number): { name: string } => ({ name: areaOf(floor)
 // A monster by its name, as the story calls them on stage.
 export function foeSprite(name: string): { svg: string; w: number; h: number; fly: number } {
   let b = beast(0, 0)
-  for (let area = 0; area < AREAS.length; area++) for (let i = 0; i < MONSTERS_EACH; i++) if (beast(area, i).name === name) b = beast(area, i)
+  for (let area = 0; area < AREAS.length; area++) {
+    for (let i = 0; i < MONSTERS_EACH; i++) if (beast(area, i).name === name) b = beast(area, i)
+    if (boss(area).name === name) b = boss(area)
+  }
   return { w: b.w, h: b.h, fly: b.fly ?? 0, svg: once(`foe ${b.name} 0 false`, () => figure(b, lit(b, foeGrade(0)), b.isRight === true)) }
 }
 
