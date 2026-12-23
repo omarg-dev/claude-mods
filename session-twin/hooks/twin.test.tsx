@@ -437,3 +437,40 @@ test('sound starts on at 30%, once for older settings too, and what is chosen af
   await $.session.start({ cwd: '/', surface: null, isInteractive: true })
   expect(kept.get('sound-prefs-1')).toMatchObject({ volume: 0.8, isMuted: true })
 })
+
+test('a burst of calls redraws the cards seldom and ends on the last one, and a pinned card at rest stops moving', async ($, on) => {
+  const clock = mock.clock(on, { now: 1_000_000 })
+  mock.store(on)
+  on('command.register', () => ({ value: { command: 'x' } }))
+  on('ui.close', () => ({ value: undefined }))
+  on('theme.set', () => ({ value: { isDrawn: true, requestId: 'backdrop' } }))
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  on('tool.call', () => ({ result: {} }))
+  let ticks = 0
+  on('state.set', (_, e, next) => {
+    if (String(e.key) === 'tick') ticks += 1
+    return next(e)
+  })
+  await $.session.start({ cwd: '/', surface: null, isInteractive: true })
+  const ui = await $.ui.mount({ ...BAND, surface: 'desktop' })
+  await clock.advance(5000)
+  ticks = 0
+  // Thirty calls in three seconds: sixty writes.
+  for (let i = 0; i < 30; i++) {
+    await $.tool.call({ tool: 'Bash', command: 'ls' })
+    await clock.advance(100)
+  }
+  await clock.advance(1500)
+  expect(ticks).toBeLessThan(8)
+  expect(await ui.find({ type: 'Text', text: /30 steps/ })).toBeDefined()
+
+  await ui.press({ key: 'chip-btn-twin' })
+  const still = async () => (await ui.findAll({ type: 'Svg' })).filter(p => /play-state:paused/.test(String(p.props.source))).length
+  expect(await still()).toBe(0)
+  await clock.advance(40_000)
+  expect(await still()).toBe(1)
+  ticks = 0
+  await clock.advance(120_000)
+  expect(ticks).toBe(0)
+  await ui.unmount()
+})

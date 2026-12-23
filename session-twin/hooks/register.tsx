@@ -5,13 +5,13 @@ import type { HudMode, SoundPrefs, SubStat, Subsystem, Twin } from '../types'
 
 import { ACTIVE_MS, NAMES, SUBS, callsigns, fmtAge, fmtMs, scene } from './art'
 import type { Sat } from './art'
-import { MOTION_MS, asDelve, asFlights, card, clockKey, conflicts, doing, GROUND, icon, isLive, mini, momentsOf, steady } from './hud'
+import { MOTION_MS, asDelve, asFlights, card, clockKey, conflicts, doing, GROUND, icon, isLive, isResting, mini, momentsOf, steady } from './hud'
 import type { Motion } from './hud'
 import type { CardKind } from './hud'
 import { AREAS, placeOf } from './moods'
 import type { Place } from './moods'
 import { PALETTE } from './palette'
-import { anew } from './ink'
+import { anew, stilled } from './ink'
 import { fileName, say } from './say'
 import { DEFAULT_PREFS, STYLES, buildSound, describe, styleOf } from './sound'
 import { BAR, WORD_COLOR, isLimits, meterBar, meterIcon, meters, usageLine } from './usage'
@@ -186,7 +186,8 @@ async function satellites($: EngineInterface): Promise<Sat[]> {
 const delveGame = atom({ plugin: 'delve', key: 'game' } as never, null as unknown)
 const atcFlights = atom({ plugin: 'atc', key: 'flights' } as never, null as unknown)
 
-async function others($: EngineInterface) {
+type Others = { delve: ReturnType<typeof asDelve>; flights: ReturnType<typeof asFlights> }
+async function others($: EngineInterface): Promise<Others> {
   // Should a subscribed read be refused, a one-off read still draws.
   const delve = await read($, delveGame).catch(() =>
     $.state.get({ plugin: 'delve', key: 'game' } as never).then(r => r.value as unknown, () => undefined),
@@ -195,6 +196,21 @@ async function others($: EngineInterface) {
     $.state.get({ plugin: 'atc', key: 'flights' } as never).then(r => r.value as unknown, () => undefined),
   )
   return { delve: asDelve(delve), flights: asFlights(flights) }
+}
+
+// What the drawings show, as last written. They draw from this and not from the
+// state itself: a drawing that reads a value is drawn again on every write of it,
+// which is several a second while Claude works. `soon` says when instead.
+const latest: { twin: Twin | null; delve: Others['delve'] | undefined; flights: Others['flights'] | undefined } = { twin: null, delve: undefined, flights: undefined }
+async function seen($: EngineInterface): Promise<Others & { t: Twin }> {
+  // Nothing written since this copy of the module came up: read it this once.
+  const t = latest.twin ?? (await read($, twin))
+  if (latest.delve !== undefined && latest.flights !== undefined) return { t, delve: latest.delve, flights: latest.flights }
+  const o = await others($)
+  return { t, delve: latest.delve ?? o.delve, flights: latest.flights ?? o.flights }
+}
+async function setTwin($: EngineInterface, fn: (t: Twin) => Twin): Promise<void> {
+  await update($, twin, t => (latest.twin = fn(t)))
 }
 
 // What a click on a chip will do, for its accessible name.
@@ -220,7 +236,7 @@ const SETTLE_MS = 200
 // A card that is folded away is drawn again this often at most while Claude
 // works. It is seen only under a hover, and the app reads every picture it is
 // handed, shown or not.
-const FOLDED_MS = 10_000
+const FOLDED_MS = 30_000
 const folded = new Map<CardKind, { source: string; at: number }>()
 
 const agents = (n: number) => `${n} agent${n === 1 ? '' : 's'}`
@@ -265,23 +281,47 @@ const CELL = 7.6
 const FULL = 4096
 
 async function cardSvg($: EngineInterface, kind: CardKind, columns: number): Promise<{ source: string; width: number; height: number }> {
-  const t = await read($, twin)
+  const { t, delve, flights } = await seen($)
   const now = await $.clock.now()
-  const o = await others($)
-  const { source, height } = card(kind, t, now, o.delve, o.flights, columns * CELL)
-  return { source: anew(source), height, width: FULL }
+  const { source, height } = card(kind, t, now, delve, flights, columns * CELL)
+  // A blow that still plays would play again from its start in an earlier picture.
+  const last = kind === 'delve' && delve !== null ? Math.max(delve.lastHit?.at ?? 0, delve.lastBuy?.at ?? 0, delve.lastKill ?? 0, delve.firedAt ?? 0) : 0
+  const shown = steady(`panel ${kind}`, isResting(t, now, delve, flights) ? stilled(source) : source, now - last < 4000 ? String(now) : '')
+  return { source: anew(shown), height, width: FULL }
+}
+
+const GAP_MS = 3000
+// What the clock alone had changed when the band and the panel were last
+// drawn: they are drawn again once it reads otherwise.
+const drawnAt = new Map<'band' | 'panel', string>()
+// Draws the band and the panel again, at most once in `GAP_MS` however much is
+// going on: the app takes the whole row apart and builds it anew each time.
+let soonAt = 0
+let isWaiting = false
+async function soon($: EngineInterface): Promise<void> {
+  if (drawnAt.size === 0 || isWaiting) return
+  const now = await $.clock.now()
+  const wait = soonAt + GAP_MS - now
+  if (isWaiting) return
+  if (wait > 0) {
+    isWaiting = true
+    $.clock.after(wait, () => {
+      isWaiting = false
+      void soon($)
+    })
+    return
+  }
+  soonAt = now
+  await update($, tick, x => x + 1)
 }
 
 export const register: Register = on => {
-  // What the clock alone had changed when the band and the panel were last
-  // drawn: they are drawn again once it reads otherwise.
-  const drawnAt = new Map<'band' | 'panel', string>()
   // Numbers the running calls, to take the right one off when it ends.
   let seq = 0
 
   on('session.start', async ($, e, next) => {
     const now = await $.clock.now()
-    await update($, twin, t => ({ ...t, startedAt: t.startedAt === 0 ? now : t.startedAt, active: [] }))
+    await setTwin($, t => ({ ...t, startedAt: t.startedAt === 0 ? now : t.startedAt, active: [] }))
     await $.command.register({ name: 'twin', description: 'Open the Claude Twin panel: what Claude is doing, has done and which files it touched', immediate: true })
     await $.command.register({
       name: 'hud',
@@ -373,9 +413,8 @@ export const register: Register = on => {
       return next(e)
     }
     await read($, tick)
-    const t = await read($, twin)
+    const { t, ...o } = await seen($)
     const now = await $.clock.now()
-    const o = await others($)
     const { Box, Button, Svg, Text } = $.ui.resolve(e)
     const words = chipWords(t, now, o.delve, o.flights)
     const usage = meters(limits, now)
@@ -400,10 +439,13 @@ export const register: Register = on => {
       return { k, live, mode, isShown: isOpen || isLeaving, motion }
     })
     drawnAt.set('band', clockKey(t, now, o.delve, o.flights))
+    const isStill = isResting(t, now, o.delve, o.flights)
     const picture = (k: CardKind, isShown: boolean, motion: Motion) => {
       const old = folded.get(k)
       if (!isShown && t.status === 'busy' && old !== undefined && now - old.at < FOLDED_MS) return old.source
-      const source = steady(`card ${k}`, mini(k, t, now, o.delve, o.flights, motion), `${motion?.dir ?? ''} ${k === 'delve' ? momentsOf(o.delve) : ''}`)
+      const drawn = mini(k, t, now, o.delve, o.flights, motion)
+      // A folded one costs nothing until it is hovered, and then it should move.
+      const source = steady(`card ${k}`, isStill && isShown && motion === null ? stilled(drawn) : drawn, `${motion?.dir ?? ''} ${k === 'delve' ? momentsOf(o.delve) : ''}`)
       folded.set(k, { source, at: now })
       return source
     }
@@ -492,11 +534,12 @@ export const register: Register = on => {
 
   on('session.state', async ($, e, next) => {
     const status = e.status
-    await update($, twin, t => {
+    await setTwin($, t => {
       // Nothing of Claude's own runs once it is idle, however a call ended.
       const active = status === 'idle' ? (t.active ?? []).filter(a => a.isAgent) : t.active
       return t.status === status && active?.length === t.active?.length ? t : { ...t, status, active }
     })
+    void soon($)
     return next(e)
   })
 
@@ -524,24 +567,26 @@ export const register: Register = on => {
     const id = ++seq
     const start = await $.clock.now()
     if (e.agentId !== undefined) agentOps.set(e.agentId, said)
-    await update($, twin, t => ({
+    await setTwin($, t => ({
       ...t,
       subs: { ...t.subs, [sub]: { ...t.subs[sub], lastAt: start, lastLabel: label, lastError: false } },
       active: [...(t.active ?? []), { id, label, sub, isAgent }].slice(-20),
       files: path !== '' && FILE_TOOLS.test(String(e.tool)) ? touch(t.files, path, sub === 'edit', start) : t.files,
     }))
+    void soon($)
 
     // Off the list in the same write that counts it: each write redraws the band.
     const without = (t: Twin) => (t.active ?? []).filter(a => a.id !== id)
     const ran = await next(e).catch(async (error: unknown) => {
-      await update($, twin, t => ({ ...t, active: without(t) }))
+      await setTwin($, t => ({ ...t, active: without(t) }))
+      void soon($)
       throw error
     })
 
     const end = await $.clock.now()
     const isError = ran.deny !== undefined || ran.isError === true
     const ms = end - start
-    await update($, twin, t => {
+    await setTwin($, t => {
       const s = t.subs[sub]
       return {
         ...t,
@@ -560,6 +605,7 @@ export const register: Register = on => {
         },
       }
     })
+    void soon($)
 
     return ran
   })
@@ -574,12 +620,27 @@ export const register: Register = on => {
     try {
       const usage = await $.session.usage()
       const pct = usage.context.percent ?? null
-      await update($, twin, t => ({ ...t, turns: t.turns + 1, contextPct: pct }))
+      await setTwin($, t => ({ ...t, turns: t.turns + 1, contextPct: pct }))
     } catch {
-      await update($, twin, t => ({ ...t, turns: t.turns + 1 }))
+      await setTwin($, t => ({ ...t, turns: t.turns + 1 }))
     }
+    void soon($)
     return result
   })
+
+  // The other two mods' news: kept for the next drawing, which comes soon.
+  on('state.set', { plugin: 'delve', key: 'game' } as never, (async ($: EngineInterface, e: { value?: unknown }, next: (e: unknown) => Promise<unknown>) => {
+    const ran = await next(e)
+    latest.delve = asDelve(e.value)
+    void soon($)
+    return ran
+  }) as never)
+  on('state.set', { plugin: 'atc', key: 'flights' } as never, (async ($: EngineInterface, e: { value?: unknown }, next: (e: unknown) => Promise<unknown>) => {
+    const ran = await next(e)
+    latest.flights = asFlights(e.value)
+    void soon($)
+    return ran
+  }) as never)
 
   on('ui.render', { component: 'Backdrop' }, async ($, e, next) => {
     if (e.props.plugin !== $.plugin.name || e.props.scene !== SCENE) return next(e)
@@ -602,7 +663,7 @@ export const register: Register = on => {
 
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
     await read($, tick)
-    const t = await read($, twin)
+    const { t, ...news } = await seen($)
     const prefs = await read($, sound)
     const step = (d: number) => () =>
       setPrefs($, p => ({ ...p, isMuted: false, volume: Math.round(Math.max(0.1, Math.min(1, p.volume + d)) * 10) / 10 }))
@@ -610,8 +671,7 @@ export const register: Register = on => {
     const { Box, Text, Progress, Button } = $.ui.resolve(e)
     const total = SUBS.reduce((n, s) => n + t.subs[s].calls, 0)
     const errors = SUBS.reduce((n, s) => n + t.subs[s].errors, 0)
-    const seen = await others($)
-    drawnAt.set('panel', clockKey(t, now, seen.delve, seen.flights))
+    drawnAt.set('panel', clockKey(t, now, news.delve, news.flights))
     const dot = t.status === 'busy' ? '●' : t.status === 'waiting' ? '◐' : '○'
     const statusColor = t.status === 'busy' ? 'success' : t.status === 'waiting' ? 'warning' : undefined
     const ctx = t.contextPct

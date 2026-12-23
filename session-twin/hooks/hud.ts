@@ -510,7 +510,7 @@ function delvePart(d: DelveView | null, now: number, isBusy: boolean, wide: numb
 // The shared stylesheet of the cards: colors per light/dark mode, the
 // animations, and each animation's phase set from the clock so a redraw
 // carries on where the last one was instead of starting over. Every endless one
-// is stepped on the scenes' own beat, five times a second (a radar's sweep ten):
+// is stepped on the scenes' own beat, five times a second:
 // each step has the app paint the whole picture again, and a single smooth one
 // has it do so at the screen's full rate (165 times a second on some).
 function sheet(clock: number, fight = ''): string {
@@ -559,7 +559,7 @@ svg{--ink:#24212f;--mid:#6a657d;--dim:#8f8aa3;--acc:#5a5480;--hot:#5a5480;--err:
 .scope{fill:var(--bg);fill-opacity:0.6;stroke:var(--acc);stroke-opacity:0.6;stroke-width:1.5}
 .ring{fill:none;stroke:var(--acc);stroke-opacity:0.18}
 .tick{stroke:var(--acc);stroke-opacity:0.5}
-.sweep{transform-box:fill-box;transform-origin:center;animation:turn 4s steps(40) infinite}
+.sweep{transform-box:fill-box;transform-origin:center;animation:turn 8s steps(40) infinite}
 .sweep.slow{animation-duration:9s;animation-timing-function:steps(45);opacity:0.5}
 .wedge{fill:var(--acc);opacity:0.16}
 .beam{stroke:var(--acc);stroke-width:1.5;opacity:0.8}
@@ -594,7 +594,7 @@ svg{--ink:#24212f;--mid:#6a657d;--dim:#8f8aa3;--acc:#5a5480;--hot:#5a5480;--err:
 @keyframes rise{0%{opacity:0;transform:translateY(4px)}5%{opacity:1;transform:translateY(2px)}10%{transform:translateY(0)}15%{transform:translateY(-2px)}22%{transform:translateY(-1px)}60%{transform:translateY(-2px)}85%{opacity:0.6;transform:translateY(-3px)}100%{opacity:0;transform:translateY(-3px)}}
 </style>
 <style>
-.sweep{animation-delay:-${now % 4000}ms}.sweep.slow{animation-delay:-${now % 9000}ms}
+.sweep{animation-delay:-${now % 8000}ms}.sweep.slow{animation-delay:-${now % 9000}ms}
 .edge.hot{animation-delay:-${now % 1400}ms}.halo{animation-delay:-${now % 1800}ms}.trail{animation-delay:-${now % 2000}ms}
 </style>`
 }
@@ -672,6 +672,14 @@ export function isLive(kind: CardKind, t: Twin, now: number, delve: DelveView | 
   return isFighting || (t.status === 'busy' && (delve.scenes > 0 || hasChest || delve.monster.isBoss || isLow))
 }
 
+// Whether all has been quiet for so long that an open card may stop moving.
+const REST_MS = 30_000
+export function isResting(t: Twin, now: number, delve: DelveView | null, flights: readonly FlightView[]): boolean {
+  if (t.status === 'busy' || flights.some(f => !LANDED.has(f.status))) return false
+  const last = Math.max(0, ...SUBS.map(s => t.subs[s].lastAt), ...flights.map(f => f.endedAt ?? 0), delve?.lastHit?.at ?? 0, delve?.lastBuy?.at ?? 0)
+  return now - last > REST_MS
+}
+
 // All a drawing shows that changes with the clock alone: what is lit, what just
 // happened, and ages by the quarter minute while something runs. While it reads
 // the same, a redraw would change nothing, and each one costs the app a rebuild
@@ -689,6 +697,7 @@ export function clockKey(t: Twin, now: number, delve: DelveView | null, flights:
     delve?.chest != null && delve.chest.expiresAt > now,
     flights.filter(f => within(f.endedAt, 180_000)).length,
     isBusy ? Math.floor(now / 15_000) : 0,
+    isResting(t, now, delve, flights),
   ].join()
 }
 

@@ -29,6 +29,7 @@ function opOf(tool: string, input: Record<string, unknown>): { op: string; file:
 const live = {
   stopPoll: null as Timer | null,
   isOpen: false,
+  looks: 0,
 }
 
 
@@ -98,7 +99,9 @@ async function poll($: EngineInterface) {
   // The poll only runs while something is in the air: a landing is a change of
   // the flights themselves, and a takeoff starts it again.
   const isFlying = fresh.some(isAirborne)
-  if (live.isOpen && isFlying) await update($, tick, x => x + 1)
+  // Every other look: the radar turns by itself, and each redraw is a new picture.
+  live.looks += 1
+  if (live.isOpen && isFlying && live.looks % 2 === 0) await update($, tick, x => x + 1)
   if (!isFlying) {
     live.stopPoll?.cancel()
     live.stopPoll = null

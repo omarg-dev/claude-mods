@@ -104,6 +104,6 @@ export type Save = {
 
 declare module 'claude-code' {
   interface PluginState {
-    delve: { game: Shaped<Save>; isBusy: boolean; isHelpOpen: boolean; tip: number; hasSfx: boolean; show: Show | null; isResetting: boolean }
+    delve: { game: Shaped<Save>; isBusy: boolean; beat: number; isHelpOpen: boolean; tip: number; hasSfx: boolean; show: Show | null; isResetting: boolean }
   }
 }

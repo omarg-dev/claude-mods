@@ -250,12 +250,27 @@ export function steady(place: string, source: string, moments = ''): string {
   return source
 }
 
-// For a picture in a panel: never the same text twice. The app lifts a picture
-// that stayed the same out of the panel on screen before it swaps the redrawn one
-// in; with the panel focused it then measures one with no pictures in it, and the
-// scroll falls to the top. A new picture is drawn beside the old until the swap.
-let draws = 0
-export const anew = (source: string): string => source.replace(/<\/svg>\s*$/, `<!--${(draws += 1)}--></svg>`)
+// For a picture in a panel: never the same text as in the drawing before. The app
+// lifts a picture that stayed the same out of the panel on screen before it swaps
+// the redrawn one in; with the panel focused it then measures one with no pictures
+// in it, and the scroll falls to the top. But the app also keeps each new picture it
+// is handed in memory, a megabyte or so apiece, long after it is gone: a few hundred
+// and the whole window crawls. So a picture goes round the same few texts, which the
+// app knows already.
+const ROUND = 4
+const turns = new Map<string, number>()
+export function anew(source: string): string {
+  const turn = ((turns.get(source) ?? -1) + 1) % ROUND
+  // The newest go last, and the oldest are let go.
+  turns.delete(source)
+  turns.set(source, turn)
+  if (turns.size > 80) for (const k of [...turns.keys()].slice(0, 20)) turns.delete(k)
+  return source.replace(/<\/svg>\s*$/, `<!--${turn}--></svg>`)
+}
+
+// The same picture holding still, in the pose its clock has it in. A moving one has
+// the app paint the page around it five times a second for as long as it is seen.
+export const stilled = (source: string): string => source.replace(/<\/svg>\s*$/, '<style>*{animation-play-state:paused!important}</style></svg>')
 
 // Drawings kept by what they were made from: a redraw every couple of seconds
 // then costs a look-up. The oldest go once there are many.

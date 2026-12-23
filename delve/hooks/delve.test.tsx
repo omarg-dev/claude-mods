@@ -54,7 +54,7 @@ test('tool calls fight, and gold buys upgrades', async ($, on) => {
   await ui.press({ key: 'tip-next' })
   expect(await ui.find({ type: 'Text', text: 'Claude fights, you shop' })).toBeUndefined()
   expect(await ui.find({ type: 'Text', text: 'Some hits are bigger' })).toBeDefined()
-  await clock.advance(11_000)
+  await clock.advance(22_000)
   expect(await ui.find({ type: 'Text', text: 'Failures hurt' })).toBeDefined()
   await ui.press({ key: 'help' })
   expect(await ui.find({ type: 'Text', text: 'Failures hurt' })).toBeUndefined()
@@ -526,4 +526,137 @@ test('no picture in the panel is the same twice, so a focused panel keeps its sc
     expect(String(p.source).endsWith('</svg>')).toBe(true)
   }
   expect(second.filter(p => first.some(q => q.source === p.source))).toEqual([])
+})
+
+// Every redraw swaps the panel's buttons for new ones, and a press on its way to an
+// old one is lost.
+test('a busy fight redraws the open panel seldom, never right after a press, and an idle one stops moving', async ($, on) => {
+  const clock = mock.clock(on, { now: 1_000_000 })
+  mock.store(on)
+  on('command.register', () => ({ value: { command: 'delve' } }))
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  on('session.state', (_, e) => e as never)
+  on('tool.call', () => ({ result: {} }))
+  let beats = 0
+  on('state.set', (_, e, next) => {
+    if (String(e.key) === 'beat') beats += 1
+    return next(e)
+  })
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  for (const key of ['scene', 'skip', 'pick-0']) await ui.press({ key })
+  await ui.press({ key: 'help' })
+  await clock.advance(10_000)
+  const kills = async () => (await ui.find({ type: 'Text', text: /^Best floor/ }))?.text
+  const before = await kills()
+
+  // Forty blows in ten seconds.
+  beats = 0
+  for (let i = 0; i < 40; i++) {
+    await $.tool.call({ tool: 'Bash', command: 'ls' })
+    await clock.advance(250)
+  }
+  expect(beats).toBeGreaterThan(0)
+  expect(beats).toBeLessThan(4)
+  await clock.advance(6000)
+  expect(await kills()).not.toBe(before)
+
+  // A press shows at once; the blows after it wait.
+  beats = 0
+  await ui.press({ key: 'blade' })
+  expect(await ui.find({ type: 'Text', text: '4 damage → 6 damage' })).toBeDefined()
+  expect(beats).toBe(1)
+  for (let i = 0; i < 8; i++) {
+    await $.tool.call({ tool: 'Bash', command: 'ls' })
+    await clock.advance(400)
+  }
+  expect(beats).toBe(1)
+
+  const isStill = async () => (await ui.findAll({ type: 'Svg' })).some(p => /play-state:paused/.test(String(p.props.source)))
+  await clock.advance(10_000)
+  expect(await isStill()).toBe(false)
+  await clock.advance(70_000)
+  expect(await isStill()).toBe(true)
+  beats = 0
+  await clock.advance(120_000)
+  expect(beats).toBe(0)
+  await $.tool.call({ tool: 'Bash', command: 'ls' })
+  await clock.advance(6000)
+  expect(await isStill()).toBe(false)
+  await ui.unmount()
+})
+
+// The app keeps every new picture it is handed in memory: a panel that made new ones
+// on each redraw took the window to gigabytes.
+test('redraws go round the same few pictures, and a blow never plays twice', async ($, on) => {
+  const clock = mock.clock(on, { now: 1_000_000 })
+  mock.store(on)
+  on('command.register', () => ({ value: { command: 'delve' } }))
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  on('tool.call', () => ({ result: {} }))
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  for (const key of ['scene', 'skip', 'pick-0']) await ui.press({ key })
+  const pics = async () => (await ui.findAll({ type: 'Svg' })).map(p => String(p.props.source))
+  await $.tool.call({ tool: 'Bash', command: 'ls' })
+  await clock.advance(5000)
+
+  const all = new Set<string>()
+  let was = await pics()
+  const count = was.length
+  for (let i = 0; i < 24; i++) {
+    await ui.press({ key: 'sfx' })
+    await clock.advance(300)
+    const is = await pics()
+    // Never one from the drawing before: the panel would lose its scroll.
+    expect(is.filter(p => was.includes(p))).toEqual([])
+    for (const p of is) all.add(p)
+    was = is
+  }
+  expect(all.size).toBeLessThan(count * 4 + 5)
+
+  // Two drawings of one blow, a second apart: the later one is further along.
+  const ages = async () => (await pics()).map(p => /--a:(\d+)ms/.exec(p)?.[1]).find(a => a !== undefined)
+  await $.tool.call({ tool: 'Bash', command: 'ls' })
+  await clock.advance(5000)
+  await $.tool.call({ tool: 'Bash', command: 'ls' })
+  await ui.press({ key: 'sfx' })
+  const early = Number(await ages())
+  await clock.advance(1000)
+  await ui.press({ key: 'sfx' })
+  expect(Number(await ages())).toBeGreaterThan(early)
+  await ui.unmount()
+})
+
+test('a press shows before the shared save has answered, and lands on it after', async ($, on) => {
+  const clock = mock.clock(on, { now: 1_000_000 })
+  const story = begun(newSave(0)).story
+  const disk = { value: { ...newSave(0), story: { ...story, at: 15, step: 4 }, gold: 5000 }, version: 1 }
+  let slow: Promise<void> | null = null
+  on('store.get', async (_, e) => {
+    if (slow !== null) await slow
+    return (e.key === 'save-1' ? { value: disk.value, version: disk.version } : { value: undefined, version: 0 }) as never
+  })
+  on('store.set', (_, e) => {
+    if (e.key === 'save-1') {
+      disk.value = e.value as typeof disk.value
+      disk.version++
+    }
+    return { value: { isSet: true, version: disk.version } } as never
+  })
+  on('command.register', () => ({ value: { command: 'delve' } }))
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  let release = () => undefined as void
+  slow = new Promise<void>(done => (release = done))
+  const press = ui.press({ key: 'blade' })
+  await clock.advance(50)
+  expect(await ui.find({ type: 'Text', text: '4 damage → 6 damage' })).toBeDefined()
+  expect(disk.value.up.blade).toBe(0)
+  slow = null
+  release()
+  await press
+  expect(disk.value.up.blade).toBe(1)
+  await ui.unmount()
 })
