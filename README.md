@@ -24,7 +24,7 @@ claude plugin install delve --marketplace omarg-dev/claude-mods
 claude plugin install atc --marketplace omarg-dev/claude-mods
 ```
 
-**For cloud sessions:** go to [claude.ai/customize/plugins](https://claude.ai/customize/plugins), add the same marketplace there, and start a new session. What a mod draws doesn't show up in every cloud session.
+**For cloud sessions:** go to [claude.ai/customize/plugins](https://claude.ai/customize/plugins), add the same marketplace there, and start a new session. What a mod draws doesn't show up in every cloud session. In Cowork chats the mods stay off on purpose.
 
 Mods are code that runs on your computer with your permissions, so read one before you install it. These send nothing anywhere.
 

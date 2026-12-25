@@ -121,8 +121,25 @@ function openPanel($: EngineInterface) {
   void $.ui.open({ id: PANE, title: 'Subagents' })
 }
 
+// Whether this is a Cowork chat, on Claude's servers or on this computer. Plugins
+// of a claude.ai account load there too, and these mods are for Claude Code, so
+// every hook that acts by itself steps aside there. Asked once: it never changes.
+let cowork: Promise<boolean> | undefined
+async function askCowork($: EngineInterface): Promise<boolean> {
+  try {
+    const from = (await $.env.get('CLAUDE_CODE_ENTRYPOINT')) ?? ''
+    return from.startsWith('remote_cowork') || from === 'local-agent' || Boolean(await $.env.get('CLAUDE_CODE_IS_COWORK'))
+  } catch {
+    return false
+  }
+}
+function isCowork($: EngineInterface): Promise<boolean> {
+  return (cowork ??= askCowork($))
+}
+
 export const register: Register = on => {
   on('session.start', async ($, e, next) => {
+    if (await isCowork($)) return next(e)
     await $.command.register({ name: 'atc', description: 'Open the subagents panel: each agent, its task and what it is doing', immediate: true })
     // Clears a radar pane an older version of this mod opened by itself.
     void $.ui.close({ id: PANE }).catch(() => undefined)
@@ -157,6 +174,7 @@ export const register: Register = on => {
 
   // An agent takes off: start its flight record. Nothing opens.
   on('agent.spawn', async ($, e, next) => {
+    if (await isCowork($)) return next(e)
     const ran = await next(e)
     if (ran.agentId === undefined) return ran
     const now = await $.clock.now()
@@ -173,6 +191,7 @@ export const register: Register = on => {
 
   // What each agent is doing right now, and which files it touches.
   on('tool.call', async ($, e, next) => {
+    if (await isCowork($)) return next(e)
     const id = e.agentId
     if (id === undefined) return next(e)
     const tool = String(e.tool)
@@ -205,6 +224,7 @@ export const register: Register = on => {
 
   // The flight strip, drawn into the app's own agent row.
   on('ui.render', { component: 'AgentRow' }, async ($, e, next) => {
+    if (await isCowork($)) return next(e)
     if (e.props.kind !== 'local_agent' || e.props.body !== undefined) return next(e)
     const fs = await read($, flights)
     let list: AgentInfo[] = []

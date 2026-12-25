@@ -122,3 +122,40 @@ test('a press on this card in the HUD opens the panel, a press on another does n
   await through(clock, $.command.run({ command: 'press-card', args: 'atc' } as never))
   expect(opened).toEqual(['-atc', 'atc'])
 })
+
+// Where a chat can run: Cowork on Claude's servers, Cowork on this computer, and
+// Claude Code in the cloud, which keeps the mod.
+const PLACES = [
+  { name: 'a Cowork chat', env: { CLAUDE_CODE_REMOTE: 'true', CLAUDE_CODE_ENTRYPOINT: 'remote_cowork' }, isHidden: true },
+  { name: 'a Cowork chat on this computer', env: { CLAUDE_CODE_IS_COWORK: '1' }, isHidden: true },
+  { name: 'Claude Code in the cloud', env: { CLAUDE_CODE_REMOTE: 'true', CLAUDE_CODE_ENTRYPOINT: 'remote_desktop' }, isHidden: false },
+] as const
+for (const place of PLACES)
+  test(`${place.name} ${place.isHidden ? 'is left alone' : 'has the mod'}`, async ($, on) => {
+    const clock = mock.clock(on, { now: 1_000_000 })
+    mock.env(on, place.env)
+    const did: string[] = []
+    on('command.register', (_, e) => {
+      did.push(`command ${e.name}`)
+      return { value: { command: e.name } }
+    })
+    on('ui.open', (_, e) => {
+      did.push(`open ${e.id}`)
+      return { value: { isPlaced: true } }
+    })
+    const held = new Map<string, unknown>()
+    on('store.get', (_, e) => ({ value: held.get(e.key), version: 1 }) as never)
+    on('store.set', (_, e) => {
+      did.push(`store ${e.key}`)
+      held.set(e.key, e.value)
+      return { value: { isSet: true, version: 1 } } as never
+    })
+    on('ui.status', () => ({ value: undefined }))
+    on('session.start', (_, e) => ({ cwd: e.cwd }))
+    on('tool.call', () => ({ result: {} }))
+
+    await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+    await $.tool.call({ tool: 'Bash', command: 'ls' })
+    await clock.advance(70_000)
+    expect(did).toEqual(place.isHidden ? [] : ['command atc'])
+  })

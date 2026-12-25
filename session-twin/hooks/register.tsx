@@ -315,11 +315,28 @@ async function soon($: EngineInterface): Promise<void> {
   await update($, tick, x => x + 1)
 }
 
+// Whether this is a Cowork chat, on Claude's servers or on this computer. Plugins
+// of a claude.ai account load there too, and these mods are for Claude Code, so
+// every hook that acts by itself steps aside there. Asked once: it never changes.
+let cowork: Promise<boolean> | undefined
+async function askCowork($: EngineInterface): Promise<boolean> {
+  try {
+    const from = (await $.env.get('CLAUDE_CODE_ENTRYPOINT')) ?? ''
+    return from.startsWith('remote_cowork') || from === 'local-agent' || Boolean(await $.env.get('CLAUDE_CODE_IS_COWORK'))
+  } catch {
+    return false
+  }
+}
+function isCowork($: EngineInterface): Promise<boolean> {
+  return (cowork ??= askCowork($))
+}
+
 export const register: Register = on => {
   // Numbers the running calls, to take the right one off when it ends.
   let seq = 0
 
   on('session.start', async ($, e, next) => {
+    if (await isCowork($)) return next(e)
     const now = await $.clock.now()
     await setTwin($, t => ({ ...t, startedAt: t.startedAt === 0 ? now : t.startedAt, active: [] }))
     await $.command.register({ name: 'twin', description: 'Open the Claude Twin panel: what Claude is doing, has done and which files it touched', immediate: true })
@@ -404,6 +421,7 @@ export const register: Register = on => {
   // its instrument has something going on, and on hover at any time.
   on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
     if (e.plugin !== $.plugin.name) return next(e)
+    if (await isCowork($)) return next(e)
     if (e.surface === 'terminal' && !isTerminal) {
       isTerminal = true
       $.ui.status(shownLine)
@@ -533,6 +551,7 @@ export const register: Register = on => {
   })
 
   on('session.state', async ($, e, next) => {
+    if (await isCowork($)) return next(e)
     const status = e.status
     await setTwin($, t => {
       // Nothing of Claude's own runs once it is idle, however a call ended.
@@ -558,6 +577,7 @@ export const register: Register = on => {
   })
 
   on('tool.call', async ($, e, next) => {
+    if (await isCowork($)) return next(e)
     const sub = classify(String(e.tool))
     const input = e as unknown as Record<string, unknown>
     const said = say(String(e.tool), input)
@@ -611,11 +631,13 @@ export const register: Register = on => {
   })
 
   on('session.measure', async ($, e, next) => {
+    if (await isCowork($)) return next(e)
     await showUsage($, e.rateLimits)
     return next(e)
   })
 
   on('turn.complete', async ($, e, next) => {
+    if (await isCowork($)) return next(e)
     const result = await next(e)
     try {
       const usage = await $.session.usage()

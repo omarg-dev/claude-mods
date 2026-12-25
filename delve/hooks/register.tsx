@@ -250,6 +250,22 @@ async function openShop($: EngineInterface): Promise<void> {
   if ((await read($, show)) === null && (await read($, game)).story?.step === 0) await perform($)
 }
 
+// Whether this is a Cowork chat, on Claude's servers or on this computer. Plugins
+// of a claude.ai account load there too, and these mods are for Claude Code, so
+// every hook that acts by itself steps aside there. Asked once: it never changes.
+let cowork: Promise<boolean> | undefined
+async function askCowork($: EngineInterface): Promise<boolean> {
+  try {
+    const from = (await $.env.get('CLAUDE_CODE_ENTRYPOINT')) ?? ''
+    return from.startsWith('remote_cowork') || from === 'local-agent' || Boolean(await $.env.get('CLAUDE_CODE_IS_COWORK'))
+  } catch {
+    return false
+  }
+}
+function isCowork($: EngineInterface): Promise<boolean> {
+  return (cowork ??= askCowork($))
+}
+
 export const register: Register = on => {
   // When the panel last drew a tip, and when that tip came up. A tip moves on
   // only while the panel is being drawn, so a closed one costs nothing.
@@ -257,6 +273,7 @@ export const register: Register = on => {
   let tipSince = 0
 
   on('session.start', async ($, e, next) => {
+    if (await isCowork($)) return next(e)
     // The line under the prompt is the session twin's: it shows the plan's usage.
     $.ui.status(undefined)
     let gold = 0
@@ -320,6 +337,7 @@ export const register: Register = on => {
   }) as never)
 
   on('session.state', async ($, e, next) => {
+    if (await isCowork($)) return next(e)
     const busy = e.status === 'busy'
     if (busy !== latest.isBusy) {
       latest.isBusy = busy
@@ -331,6 +349,7 @@ export const register: Register = on => {
   })
 
   on('tool.call', async ($, e, next) => {
+    if (await isCowork($)) return next(e)
     const ran = await next(e)
     const isFault = ran.deny === undefined && ran.isError === true
     const tool = String(e.tool)
@@ -339,6 +358,7 @@ export const register: Register = on => {
   })
 
   on('turn.complete', async ($, e, next) => {
+    if (await isCowork($)) return next(e)
     const result = await next(e)
     await mutate($, (s, now) => camp(s, Math.random(), now))
     return result
@@ -706,6 +726,7 @@ export const register: Register = on => {
 
   // Stamps the time, so the gold mine knows how long you were away.
   on('session.end', async ($, e, next) => {
+    if (await isCowork($)) return next(e)
     await mutate($, s => s)
     return next(e)
   })
